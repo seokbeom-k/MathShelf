@@ -159,6 +159,13 @@ function go(i,p=null,items=[],card='',id=''){
  scope=card;target=id;
  page=i;focus=p;candidates=items;display=40;$('q').value='';
  const values=page===5?['All alerts','New','Read','Dismissed']:focus?['All statements',...new Set(candidates.map(c=>c.kind))]:page===0?['All papers','References','Saved','Liked','Disliked']:page===2?['All progress',...states]:['All types',...new Set(group(page).map(c=>c.kind))];
+ if(!localOnly&&(focus||[1,2,3,4].includes(page))){
+  const entries=focus?candidates:group(page);
+  if(entries.some(c=>c.paper?.proofURL))values.push('With proof link');
+  if(entries.some(c=>c.paper?.proofHash))values.push('Read proof here');
+  if(entries.some(c=>c.tags?.includes('status-unverified')))values.push('Status unverified');
+  if(entries.some(c=>c.tags?.includes('resolution-reported')))values.push('Resolution reported');
+ }
  opt($('filter'),values);render();window.scrollTo(0,0);
 }
 function matches(x,q){
@@ -177,6 +184,10 @@ function render(){
  const items=(focus?candidates:group(page)).filter(x=>{
   if(q&&!matches(x,q))return false;
   if(!$('filter').selectedIndex)return true;
+  if(f==='With proof link')return !!x.paper?.proofURL;
+  if(f==='Read proof here')return !!x.paper?.proofHash;
+  if(f==='Status unverified')return x.tags?.includes('status-unverified');
+  if(f==='Resolution reported')return x.tags?.includes('resolution-reported');
   return focus?x.kind===f:page===0?({References:x.reference,Saved:x.saved,Liked:x.vote===1,Disliked:x.vote===-1})[f]:page===2?x.status===f:x.kind===f
  });
  $('count').textContent=items.length+' '+(focus?'statement':page===0?'paper':'card')+(items.length===1?'':'s')+(focus?' · review against the source':'');
@@ -262,10 +273,38 @@ $('addform').onsubmit=async e=>{
  }catch(e){$('addmsg').textContent=e.message}finally{$('submitpaper').disabled=false}
 };
 function linkedTo(c){return cards.filter(x=>x.id!==c.id&&(c.links?.includes(x.id)||x.links?.includes(c.id)))}
+const subjectTags=x=>(x.tags||[]).filter(t=>!['proof-linked','source-extract','resolution-reported','status-unverified'].includes(t));
+const keywordCache=new WeakMap();
 function suggest(c){
- const words=x=>new Set((searchKey([x.title,x.statement,...(x.tags||[])].join(' ')).match(/[a-z]{4,}/g)||[]).filter(w=>!['theorem','then','exists','such','there','with','every','from','that','which','have','this','lemma','question','conjecture','problem','claim','begin','mathcal','mathrm','left','right'].includes(w)).map(w=>w.replace(/s$/,'')));
+ const words=x=>{
+  if(keywordCache.has(x))return keywordCache.get(x);
+  const terms=new Set((searchKey([x.title,x.statement,...subjectTags(x)].join(' ')).match(/[a-z]{4,}/g)||[]).filter(w=>!['theorem','then','exists','such','there','with','every','from','that','which','have','this','lemma','question','conjecture','problem','claim','begin','mathcal','mathrm','left','right'].includes(w)).map(w=>w.replace(/s$/,'')));
+  keywordCache.set(x,terms);return terms;
+ };
  const a=words(c),related=linkedTo(c);
  return cards.filter(x=>!same(c,x)&&!related.includes(x)&&x.id!==c.id).map(x=>[x,[...words(x)].filter(w=>a.has(w))]).filter(x=>x[1].length).sort((x,y)=>y[1].length-x[1].length).slice(0,3);
+}
+function sourceProof(n,actions,c){
+ const url=c.paper?.proofURL;
+ if(localOnly||problem(c)||!/^https:\/\/(?:arxiv\.org\/(?:html|pdf)|hexagonmath\.org\/pdf|web\.math\.princeton\.edu\/~mchudnov|people\.maths\.ox\.ac\.uk\/~scott\/Papers)\/[\w.-]+#[\w.=:~-]+$/.test(url||''))return;
+ const m=url.match(/^https:\/\/arxiv\.org\/html\/(\d{4}\.\d{4,5}(?:v\d+)?)#([\w:.-]+)$/);
+ actions.append(external(url.includes('#page=')?'Proof · p. '+url.split('=').pop():'Original proof',url));
+ if(!m||!c.paper.proofHash||demo)return;
+ const content=el('div'),d=details('Read proof · arXiv',content);n.append(d);
+ let pending=false,loaded=false;
+ d.ontoggle=async()=>{
+  if(!d.open||pending||loaded)return;
+  pending=true;content.textContent='Loading the published source…';
+  try{
+   const {body}=await call('mathshelf',{action:'readSourceProof',id:m[1],anchor:m[2]});
+   if(!body)throw Error();
+   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(body));
+   const hash=Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
+   if(hash!==c.paper.proofHash)throw Error();
+   content.replaceChildren(formula(body));loaded=true;
+  }catch{content.textContent='The source changed or is unavailable. Use Original proof to check the paper.'}
+  finally{pending=false}
+ };
 }
 function cardContent(n,c){
  const header=row('between'),labels=row(),p=c.paper||{};
@@ -318,6 +357,9 @@ function cardContent(n,c){
   const count=inbox.filter(a=>a.card_id===c.id).length;
   if(count)actions.append(button('Alerts · '+count,()=>go(5,null,[],c.id),'outline'));
  }
+ sourceProof(n,actions,c);
+ if(problem(c)&&c.tags?.includes('status-unverified'))n.append(el('small','Question as stated in the source. Current status unverified.'));
+ if(problem(c)&&c.tags?.includes('resolution-reported'))n.append(el('small','A source reports a resolution. Check the linked result.'));
  const link=c.locator?.startsWith('https://')?c.locator:p.url;
  if(!localOnly&&link?.startsWith('https://'))actions.append(external('Source',link));
  n.append(actions);
@@ -491,6 +533,10 @@ $('editform').onsubmit=async e=>{
  }
  c.watch=!localOnly&&problem(c)&&$('watch').checked;c.compare_ai=c.privacy==="public"&&c.watch&&$('compareai').checked;c.alert_label=c.privacy==='public'?$('mailLabel').value.trim():'';
  c.favorite=$('favorite').checked;c.status=$('progress').value;c.paper=meta(sources[$('source').selectedIndex]);
+ if(editing.paper?.proofURL&&key(editing.paper)===key(c.paper)&&c.statement===editing.statement&&c.kind===editing.kind&&c.locator===editing.locator){
+  c.paper.proofURL=editing.paper.proofURL;
+  if(editing.paper.proofHash)c.paper.proofHash=editing.paper.proofHash;
+ }
  c.links=[...$('links').querySelectorAll('input:checked')].map(b=>b.value);
  if(cards.some(x=>x.id!==c.id&&same(c,x))){$('editmsg').textContent='This statement is already saved.';return}
  if(c.analysis&&(c.statement!==editing.statement||c.kind!==editing.kind||key(c.paper)!==key(editing.paper))&&editing.analysis===c.analysis&&!confirm('Statement, type or source changed. Keep the previous AI notes?'))return;
@@ -554,7 +600,7 @@ function showAlerts(){
 }
 
 function recommend(c){
- const terms=x=>new Set((searchKey([x.title,x.statement,...(x.tags||[])].join(' ')).replace(/\bdirected graphs?\b/g,'digraph').replace(/hamiltonian/g,'hamilton').match(/[a-z]{4,}/g)||[]).map(w=>w.replace(/s$/,'')).filter(w=>!['theorem','lemma','conjecture','question','problem','claim','section','every','each','have','contain','that','then','with','from','some','there','such','exist','which','begin','mathcal','mathrm','left','right','least','most','vertex','vertice','graph'].includes(w)));
+ const terms=x=>new Set((searchKey([x.title,x.statement,...subjectTags(x)].join(' ')).replace(/\bdirected graphs?\b/g,'digraph').replace(/hamiltonian/g,'hamilton').match(/[a-z]{4,}/g)||[]).map(w=>w.replace(/s$/,'')).filter(w=>!['theorem','lemma','conjecture','question','problem','claim','section','every','each','have','contain','that','then','with','from','some','there','such','exist','which','begin','mathcal','mathrm','left','right','least','most','vertex','vertice','graph'].includes(w)));
  const source=terms(c),linked=linkedTo(c);
  const results=cards.filter(x=>mode(x.kind)==='result'&&x.id!==c.id).map(x=>({x,t:terms(x)}));
  const frequency=new Map();
