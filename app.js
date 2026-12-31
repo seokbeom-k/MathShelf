@@ -48,7 +48,8 @@ const key=p=>String(p?.url||'').replace(/(arxiv\.org\/abs\/.+|hexagonmath\.org\/
 const arxiv=p=>p?.url?.match(/^https:\/\/(?:www\.)?arxiv\.org\/abs\/([\w./-]+)$/i)?.[1];
 const meta=p=>p?.url?{url:p.url,title:p.title,authors:p.authors||[],source:p.source||''}:{};
 const same=(a,b)=>key(a.paper)===key(b.paper)&&a.statement.trim()===b.statement.trim();
-const pages=['Papers','Theorem shelf','Open problems','Starred','All cards'];
+const pages=['Papers','Theorem shelf','Open problems','Starred','All cards','Research alerts'];
+let inbox=[],scope='',target='';
 let db,sessionUser,demo=false,library=[],cards=[],page=0,focus=null,candidates=[],editing=null,sources=[],aiReady=false,display=40;
 
 $('guide').onclick=()=>$('info').showModal();
@@ -76,7 +77,8 @@ async function load(){
   const id=key(v.paper);map.set(id,{...(map.get(id)||cleanPaper(v.paper)),vote:v.vote,saved:v.saved});
  }
  for(const c of stored)if(c.paper.url&&!map.has(key(c.paper)))map.set(key(c.paper),{...c.paper,archived:true});
- library=[...map.values()];cards=stored;
+ const alerts=await rows('ms_alerts','created_at',true).catch(()=>{notice('Alerts unavailable. Refresh to retry.');return []});
+ library=[...map.values()];cards=stored;inbox=alerts;
 }
 function showDesk(){
  $('guest').hidden=true;$('desk').hidden=false;$('account').hidden=false;
@@ -84,7 +86,7 @@ function showDesk(){
  $('identity').textContent=demo?'Sample library':'Private library';
  $('sync').textContent=demo?'Changes disappear when you leave.':'Connected to GraphDigest';
  $('refresh').hidden=demo;$('import').hidden=demo;
- go(0);
+ if(demo||!openAlert())go(0);
 }
 async function init(){
  const config=await fetch('sync.json',{cache:'no-store'}).then(r=>r.json());
@@ -111,6 +113,7 @@ $('demo').disabled=true;
 init().catch(e=>notice(e.message)).finally(()=>{$('login').disabled=$('demo').disabled=false;$('login').textContent='Sign in with GitHub'});
 $('login').onclick=async()=>{
  if(!db){location.reload();return}
+ if(/^#alert-[a-f0-9-]{36}$/.test(location.hash))sessionStorage.setItem('msAlert',location.hash);
  const {error}=await db.auth.signInWithOAuth({provider:'github',options:{redirectTo:new URL('./',location.href).href}});
  if(error)notice('Unable to start sign-in.');
 };
@@ -133,12 +136,14 @@ $('demo').onclick=()=>{
   {id:'2',kind:'Question',title:'Prescribed endpoints',statement:'Which conditions on a tournament $T$ guarantee a Hamiltonian path from a specified vertex $x$ to a specified vertex $y$?',status:'Working on',tags:['Tournaments'],notes:'Sample research prompt. No claim of unresolved status.',links:['1'],paper:meta(p)},
   {id:'3',kind:'Lemma',title:'Counting arcs',statement:'For every tournament $T$ of order $n$, $\\sum_{v\\in V(T)}d^+(v)=\\binom{n}{2}$.',tags:['Tournaments'],links:[],paper:meta(p)}
  ];
+ inbox=[{id:'example',card_id:'2',category:'Related paper',review:'New',title:'Hamiltonian paths with fixed endpoints · sample',evidence:'We study prescribed endpoints of Hamiltonian paths in tournaments.',reason:'Shared terms · endpoints, tournament, Hamiltonian',created_at:new Date().toISOString()}];
  showDesk();go(4);
 };
-function group(i){return [library,cards.filter(c=>!problem(c)),cards.filter(problem),cards.filter(c=>c.favorite),cards][i]}
-function go(i,p=null,items=[]){
+function group(i){return [library,cards.filter(c=>!problem(c)),cards.filter(problem),cards.filter(c=>c.favorite),cards,inbox][i]}
+function go(i,p=null,items=[],card='',id=''){
+ scope=card;target=id;
  page=i;focus=p;candidates=items;display=40;$('q').value='';
- const values=focus?['All statements',...new Set(candidates.map(c=>c.kind))]:page===0?['All papers','References','Saved','Liked','Disliked']:page===2?['All progress',...states]:['All types',...new Set(group(page).map(c=>c.kind))];
+ const values=page===5?['All alerts','New','Read','Dismissed']:focus?['All statements',...new Set(candidates.map(c=>c.kind))]:page===0?['All papers','References','Saved','Liked','Disliked']:page===2?['All progress',...states]:['All types',...new Set(group(page).map(c=>c.kind))];
  opt($('filter'),values);render();window.scrollTo(0,0);
 }
 function matches(x,q){
@@ -151,6 +156,7 @@ function render(){
  }));
  $('heading').textContent=focus?'Paper details':pages[page];
  $('focus').replaceChildren();
+ if(page===5)return showAlerts();
  if(focus)paperContent($('focus'),focus,true);
  const q=searchKey($('q').value.trim()),f=$('filter').value;
  const items=(focus?candidates:group(page)).filter(x=>{
@@ -251,6 +257,7 @@ function cardContent(n,c){
  if(problem(c)&&c.status)labels.append(chip(c.status));
  if(focus)labels.append(chip(c.id?'Saved':'Candidate'));
  header.append(labels);
+ if(c.id&&problem(c))labels.append(chip(c.watch===false||['Solved','On hold'].includes(c.status)?'Tracking paused':c.compare_ai?'Tracking · AI':'Tracking'));
  if(c.id)header.append(button(c.favorite?'★':'☆',async()=>{
   await persist({...c,favorite:!c.favorite});
  },'star'));
@@ -290,19 +297,25 @@ function cardContent(n,c){
  }
  const actions=row('actions');
  actions.append(button(c.id?'Edit card':'Review & save',()=>edit(c),c.id?'outline':'primary'),button('Copy LaTeX',async()=>{await navigator.clipboard.writeText(c.statement);notice('Statement copied.')}));
+ if(c.id&&problem(c)){
+  actions.append(button('OpenProblem Assistant',()=>assist(c),'primary'));
+  const count=inbox.filter(a=>a.card_id===c.id).length;
+  if(count)actions.append(button('Alerts · '+count,()=>go(5,null,[],c.id),'outline'));
+ }
  const link=c.locator?.startsWith('https://')?c.locator:p.url;
  if(link?.startsWith('https://'))actions.append(external('Source',link));
  n.append(actions);
 }
 opt($('kind'),kinds);opt($('progress'),states);
 $('manual').onclick=()=>edit({paper:meta(focus),kind:page===2?'Problem':'Theorem'});
-$('kind').onchange=()=>$('statusfield').hidden=!problem({kind:$('kind').value});
+$('kind').onchange=()=>$('watchfields').hidden=$('statusfield').hidden=!problem({kind:$('kind').value});
 $('statement').oninput=()=>$('preview').replaceChildren(formula($('statement').value));
 function edit(c){
  editing=c;
  $('editheading').textContent=c.id?'Edit card':'New card';
  $('editmsg').textContent='';$('delete').hidden=!c.id;
  for(const k of ['kind','title','statement','notes','locator','analysis'])$(k).value=c[k]||'';
+ $('watch').checked=c.watch!==false;$('compareai').checked=!!c.compare_ai;$('mailLabel').value=c.alert_label||'';
  $('favorite').checked=!!c.favorite;$('tags').value=(c.tags||[]).join(', ');
  $('progress').value=c.status||states[0];$('kind').onchange();$('statement').oninput();
  sources=[{},...library];if(c.paper?.url&&!library.some(p=>key(p)===key(c.paper)))sources.push(c.paper);
@@ -429,6 +442,7 @@ async function persist(c,remove=false){
   if(error)throw Error('Change not saved. Refresh the library and check for other edits.');
   stored=data;
  }else stored.id=id||crypto.randomUUID();
+ if(remove)inbox=inbox.filter(a=>a.card_id!==id);
  cards=cards.filter(x=>x.id!==id);
  if(!remove){
   if(hasCurrentProof(c))localProofs.set(stored,attached.proof);
@@ -446,6 +460,7 @@ $('editform').onsubmit=async e=>{
  for(const k of ['kind','title','statement','notes','locator','analysis'])c[k]=$(k).value.trim();
  if(!c.title||!c.statement){$('editmsg').textContent='Enter a title and statement.';return}
  c.tags=[...new Set($('tags').value.split(',').map(s=>s.trim()).filter(Boolean))];
+ c.watch=problem(c)&&$('watch').checked;c.compare_ai=c.watch&&$('compareai').checked;c.alert_label=$('mailLabel').value.trim();
  c.favorite=$('favorite').checked;c.status=$('progress').value;c.paper=meta(sources[$('source').selectedIndex]);
  c.links=[...$('links').querySelectorAll('input:checked')].map(b=>b.value);
  if(cards.some(x=>x.id!==c.id&&same(c,x))){$('editmsg').textContent='This statement is already saved.';return}
@@ -462,3 +477,124 @@ $('delete').onclick=async()=>{
  $('delete').disabled=true;
  try{await persist(editing,true);$('editor').close();notice('Card deleted.')}catch(e){$('editmsg').textContent=e.message}finally{$('delete').disabled=false}
 };
+
+function openAlert(){
+ const hash=location.hash||sessionStorage.getItem('msAlert')||'';
+ sessionStorage.removeItem('msAlert');
+ if(!/^#alert-[a-f0-9-]{36}$/.test(hash))return false;
+ history.replaceState({},'',location.pathname);
+ go(5,null,[],'',hash.slice(7));return true;
+}
+window.addEventListener('hashchange',async()=>{
+ if(!demo&&!$('desk').hidden&&location.hash.startsWith('#alert-')){
+  try{await load();openAlert()}catch{notice('Refresh to load this alert.')}
+ }
+});
+function showAlerts(){
+ const list=$('list'),q=searchKey($('q').value.trim()),f=$('filter').value;
+ list.replaceChildren();
+ const map=new Map(cards.map(c=>[c.id,c]));
+ const items=inbox.filter(a=>(!scope||a.card_id===scope)&&(!target||a.id===target)&&
+  (!$('filter').selectedIndex||a.review===f)&&searchKey([a.title,a.evidence,a.category,a.reason,map.get(a.card_id)?.title].join(' ')).includes(q));
+ $('count').textContent=items.length+' alert'+(items.length===1?'':'s');
+ if(scope||target)$('focus').append(button('Show all alerts',()=>go(5),'outline'));
+ $('focus').append(el('p','Matches are suggestions. Verify the paper before changing a problem’s status.','sub'));
+ if(!items.length)list.append(el('p',scope||target||q||$('filter').selectedIndex?'No matching alerts.':'No alerts yet. Save a problem, question or conjecture with tracking on to check future digests.','item empty'));
+ for(const a of items.slice(0,display)){
+  const c=map.get(a.card_id),n=el('article','','item'),header=row(),actions=row('actions');
+  header.append(chip(a.category,true),chip(a.review),el('small',new Date(a.created_at).toLocaleDateString('en-GB')));
+  const title=el('h3');title.append(formula(a.title));
+  n.append(header,title);
+  if(c)n.append(button(c.title,()=>edit(c),'outline'),details('Current problem statement',formula(c.statement)));
+  n.append(el('p',a.reason,'sub'),formula('“'+a.evidence+'”'));
+  if(a.comparison)n.append(el('strong','AI comparison at matching time · verify'),formula(a.comparison));
+  if(a.abstract)n.append(details('Full abstract',formula(a.abstract)));
+  if(a.url)actions.append(external('Open paper',a.url));
+  for(const review of a.review==='Dismissed'?['New']:a.review==='Read'?['New','Dismissed']:['Read','Dismissed']){
+   actions.append(button(review==='Dismissed'?'Dismiss':review==='New'?'Restore to new':'Mark read',async()=>{
+    if(!demo){
+     const {error}=await db.from('ms_alerts').update({review}).eq('id',a.id).select('id').single();
+     if(error)throw Error('Could not update this alert.');
+    }
+    a.review=review;render();
+   }));
+  }
+  n.append(actions);list.append(n);
+ }
+ if(items.length>display)list.append(button('Show more',()=>{display+=40;render()}));
+}
+
+function recommend(c){
+ const terms=x=>new Set((searchKey([x.title,x.statement,...(x.tags||[])].join(' ')).replace(/\bdirected graphs?\b/g,'digraph').replace(/hamiltonian/g,'hamilton').match(/[a-z]{4,}/g)||[]).map(w=>w.replace(/s$/,'')).filter(w=>!['theorem','lemma','conjecture','question','problem','claim','section','every','each','have','contain','that','then','with','from','some','there','such','exist','which','begin','mathcal','mathrm','left','right','least','most','vertex','vertice','graph'].includes(w)));
+ const source=terms(c),linked=linkedTo(c);
+ const results=cards.filter(x=>mode(x.kind)==='result'&&x.id!==c.id).map(x=>({x,t:terms(x)}));
+ const frequency=new Map();
+ for(const {t} of results)for(const w of t)frequency.set(w,(frequency.get(w)||0)+1);
+ return results.map(({x,t})=>{
+  const overlap=[...t].filter(w=>source.has(w)).sort((a,b)=>frequency.get(a)-frequency.get(b));
+  const tags=(x.tags||[]).filter(tag=>(c.tags||[]).some(s=>searchKey(s)===searchKey(tag)));
+  const reasons=[...(linked.includes(x)?['Linked card']:[]),...tags.map(s=>'#'+s),...overlap.slice(0,5)];
+  const score=(linked.includes(x)?10:0)+tags.length*2+overlap.reduce((sum,w)=>sum+1+Math.log(results.length/frequency.get(w)),0);
+  return {x,reasons,score};
+ }).sort((a,b)=>b.score-a.score);
+}
+function assist(c){
+ const root=$('assistbody'),dlg=$('assistant'),options=recommend(c);
+ root.replaceChildren(el('h3',c.title),formula(c.statement),el('h3','Results from your library'));
+ root.append(el('p','Ranked locally by links, shared tags and distinctive terms. Choose up to four results to compare.','sub'));
+ const search=el('input'),list=el('div'),chosen=new Set(),out=el('div'),msg=el('p'),actions=row('actions');
+ search.placeholder='Search all result cards';search.type='search';
+ const run=button('Compare with AI',async()=>{
+  const picks=[...chosen];
+  if(!picks.length||c.statement.length>7000)return;
+  if(!confirm('Send only the problem statement and '+picks.length+' selected result statement(s) via Supabase to OpenAI using API credits?\n\n'+picks.map(x=>x.title).join('\n')+'\n\nPrivate notes, source files and tags are excluded.'))return;
+  out.replaceChildren();msg.textContent='Comparing assumptions and conclusions…';
+  try{
+   const data=await call('mathshelf',{action:'compare',problem:c.statement,results:picks.map(x=>x.statement)});
+   if(!data.rows)throw Error(data.error==='limit'?'Daily AI limit reached.':'Comparison unavailable. Check sign-in and API credits.');
+   msg.textContent='AI comparison · verify against the originals. These suggestions do not change your cards.';
+   let copy=c.title+'\n';
+   for(const r of data.rows){
+    const x=picks[r.index],n=el('article','','item');
+    n.append(chip(r.fit,true),el('h3',x.title),formula('“'+r.quote+'”'),details('Full result',formula(x.statement)));
+    copy+='\n'+x.title+' — '+r.fit+'\n'+r.quote+'\n';
+    if(x.paper?.url?.startsWith('https://'))n.append(external('Source',x.paper.url));
+    for(const [label,value] of [['Hypotheses',r.hypotheses],['Conclusions',r.conclusions],['Remaining gap',r.gap],['Next check',r.next]]){
+     n.append(el('strong',label),formula(value));copy+=label+' — '+value+'\n';
+    }
+    out.append(n);
+   }
+   out.prepend(button('Copy comparison',async b=>{await navigator.clipboard.writeText(copy);b.textContent='Copied'}));
+   out.scrollIntoView({block:'start'});
+  }catch(e){msg.textContent=e.message}
+ },'primary');
+ const count=el('span');
+ function update(){
+  run.disabled=demo||!chosen.size||c.statement.length>7000;
+  count.textContent=chosen.size+' / 4 selected';
+ }
+ function draw(max=10){
+  list.replaceChildren();
+  const shown=options.filter(({x})=>matches(x,searchKey(search.value.trim())));
+  for(const {x,reasons} of shown.slice(0,max)){
+   const label=el('label',x.kind+' · '+x.title,'inline'),box=el('input'),n=el('article','','item');
+   box.type='checkbox';box.checked=chosen.has(x);box.disabled=x.statement.length>7000;
+   box.onchange=()=>{
+    if(box.checked&&chosen.size>=4){box.checked=false;msg.textContent='Select at most four results.';return}
+    if(box.checked)chosen.add(x);else chosen.delete(x);
+    update();
+   };
+   label.prepend(box);
+   n.append(label,el('small',reasons.join(' · ')||'Other library result'),formula(x.statement));
+   if(box.disabled)n.append(el('small','Local only · statement exceeds 7,000 characters.'));
+   if(x.paper?.title)n.append(el('small',x.paper.title));
+   list.append(n);
+  }
+  if(shown.length>max)list.append(button('Show more',()=>draw(max+10)));
+  if(!shown.length)list.append(el('p',options.length?'No matches.':'Save a theorem or lemma first.'));
+ }
+ search.oninput=()=>draw();
+ if(demo)msg.textContent='Sample library · AI calls are disabled.';
+ else if(c.statement.length>7000)msg.textContent='Local only · problem exceeds 7,000 characters.';
+ actions.append(run,count);root.append(search,list,actions,msg,out);draw();update();dlg.showModal();dlg.scrollTop=0;
+}

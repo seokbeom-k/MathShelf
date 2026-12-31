@@ -5,8 +5,8 @@
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self' https://kjjjkhsdjfvbfdfikqzj.supabase.co; img-src data:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>MathShelf · Research library</title>
-<link rel="stylesheet" href="katex/katex.min.css"><link rel="stylesheet" href="style.css?v=2">
-<script defer src="supabase.js"></script><script defer src="katex/katex.min.js"></script><script defer src="preferences.js"></script><script type="module" src="app.js?v=3"></script>
+<link rel="stylesheet" href="katex/katex.min.css"><link rel="stylesheet" href="style.css?v=5">
+<script defer src="supabase.js"></script><script defer src="katex/katex.min.js"></script><script defer src="preferences.js"></script><script type="module" src="app.js?v=5"></script>
 </head>
 <body>
 <header><div class="row between wrap"><a class="brand" href="./"><svg viewBox="0 0 40 40" width="40" height="40" fill="none" stroke="currentColor" stroke-width="2.7"><path d="M4 34h32M7 30V8h5v22m5 0V5h5v25m8 0-5-19 5-1 5 19M7 13h5m5 11h5"/></svg>MathShelf</a><div class="row"><a class="gd" href="https://seokbeom-k.github.io/GraphDigest-Pages/" target="_blank" rel="noopener">GraphDigest ↗</a><button id="guide">Guide</button><button class="outline" id="account" hidden>Sign out</button></div></div></header>
@@ -50,6 +50,13 @@
 <div id="preview" class="prose"></div>
 <div class="row"><label>Source paper<select id="source"></select></label><label>Location<input id="locator" maxlength="800" placeholder="Page, section or source URL"></label></div>
 <label>Tags · comma separated<input id="tags" placeholder="Tournaments, connectivity"></label>
+<div id="watchfields" hidden>
+<label class="inline"><input type="checkbox" id="watch">Track new and revised papers in GraphDigest</label>
+<small>Paused while On hold or Solved. Your digest shows public evidence and the optional label below. Leave it blank to show just the card type.</small>
+<label>Email label · optional<input id="mailLabel" maxlength="100" placeholder="Project A"></label>
+<label class="inline"><input type="checkbox" id="compareai">Automatically compare matches with AI</label>
+<small>Uses API credits. Sends this statement and a matched paper’s public title and abstract to OpenAI via Supabase. Private notes stay in your library.</small>
+</div>
 <label>Private notes<textarea id="notes" maxlength="40000" rows="4" placeholder="Ideas, proof attempts or next steps" spellcheck="false"></textarea></label>
 <details><summary>Linked cards <span id="linked"></span></summary><div id="links"></div></details>
 <details id="aidetails"><summary>AI notes · optional</summary><p>GPT-5.4 checks assumptions, conventions and possible counterexamples before explaining the statement. Mathematical context is a starting point for verification.</p><p id="aiabout"></p>
@@ -61,4 +68,5 @@
 <div class="row between sticky"><button id="delete" type="button">Delete</button><span id="editmsg" role="status"></span><button class="primary" id="save">Save card</button></div>
 </form></dialog>
 <input type="file" id="localtex" accept=".tex,.ltx" hidden>
+<dialog id="assistant"><div class="row between"><h2>OpenProblem Assistant</h2><button data-close>Close</button></div><div id="assistbody"></div></dialog>
 </body></html>

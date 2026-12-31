@@ -5,3 +5,11 @@
 #relatedchoices>div+div{border-top:1px solid var(--line)}
 #proofbox,.texpick{min-width:0}#proofbox small,#proofstatus{display:block;overflow-wrap:anywhere}
 .texpick input{padding:6px!important}#proofview .prose{font-size:16px}
+
+#assistant{width:min(920px,96%);overflow-wrap:anywhere}
+#assistant .item{margin:12px 0;padding:18px}
+#assistant .prose{margin:8px 0 16px}
+#assistant .actions{position:sticky;bottom:0;background:var(--paper);padding:12px 0;z-index:1}
+#watchfields{border-block:1px solid var(--line);padding:14px 0}
+#watchfields label{margin:10px 0}
+#watchfields small{display:block;line-height:1.5}
