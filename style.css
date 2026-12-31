@@ -19,3 +19,7 @@
 #mailPrefs{font-size:13px;line-height:1.4;align-items:flex-start}
 #idle,#privacyInfo{display:block;line-height:1.4;margin:8px 0}
 [hidden]{display:none!important}
+.item .statement{font-size:clamp(18px,1.55vw,21px);line-height:1.65;margin:14px 0 18px;text-wrap:pretty}
+.citation{border-left:2px solid var(--line);padding:2px 14px;color:var(--muted)}
+.citation .prose{font:15px/1.6 Georgia,serif;margin:3px 0}
+.citation small{display:block}
