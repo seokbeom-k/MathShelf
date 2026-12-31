@@ -1,3 +1,4 @@
+import {problemGroups} from './problems.mjs?v=1';
 import {kinds,texCards,findProof} from './extract.mjs?v=2';
 import {mode,paragraphs} from './notes.mjs?v=2';
 const $=id=>document.getElementById(id),el=(tag,text='',cls='')=>{const n=document.createElement(tag);n.className=cls;n.textContent=text;return n};
@@ -51,7 +52,11 @@ const arxiv=p=>p?.url?.match(/^https:\/\/(?:www\.)?arxiv\.org\/abs\/([\w./-]+)$/
 const meta=p=>p?.url?{url:p.url,title:p.title,authors:p.authors||[],source:p.source||''}:{};
 const same=(a,b)=>key(a.paper)===key(b.paper)&&a.statement.trim()===b.statement.trim();
 const pages=['Papers','Theorem shelf','Open problems','Starred','All cards','Research alerts'];
-let imports=new Map();
+let imports=new Map(),verifiedForms=new Map();
+function indexForms(rows,stored){
+ const byId=new Map(stored.map(x=>[x.id,x.statement]));
+ return new Map(rows.filter(r=>byId.has(r.card_id)).map(r=>[r.card_id,{statement:byId.get(r.card_id),family:r.family}]));
+}
 let inbox=[],scope='',target='';
 let db,sessionUser,demo=false,library=[],cards=[],page=0,focus=null,candidates=[],editing=null,sources=[],aiReady=false,display=40;
 
@@ -81,6 +86,9 @@ async function load(){
   const id=key(v.paper);map.set(id,{...(map.get(id)||cleanPaper(v.paper)),vote:v.vote,saved:v.saved});
  }
  for(const c of stored)if(c.paper.url&&!map.has(key(c.paper)))map.set(key(c.paper),{...c.paper,archived:true});
+ const {data:forms,error:formsError}=await db.rpc('ms_verified_forms');
+ verifiedForms=indexForms(forms||[],stored);
+ if(formsError)notice('Only automatic grouping is available. Refresh to load reviewed formulations.');
  const {data:jobs,error:importError}=await db.from('ms_imports').select('source,state,added,changed').order('changed',{ascending:false}).limit(1000);
  imports=new Map((jobs||[]).map(j=>[j.source,j]));
  if(importError)notice('Automatic import status unavailable.');
@@ -186,8 +194,11 @@ function matches(x,q){
  return searchKey([p.title,p.abstract,...(p.authors||[]),x.title,x.paper?.sourceLabel,x.kind,x.statement,x.notes,x.status,x.analysis,...(x.tags||[])].join(' ')).includes(q);
 }
 function render(){
+ const families=problemGroups(group(2),verifiedForms);
+ const grouped=page===2&&!focus;
+ const variants=new Map(families.map(g=>[g[0],g]));
  $('tabs').replaceChildren(...pages.map((name,i)=>{
-  const b=button(name,()=>go(i),page===i?'active':'');b.append(el('span',group(i).length));return b
+  const b=button(name,()=>go(i),page===i?'active':'');b.append(el('span',i===2?families.length:group(i).length));return b
  }));
  $('heading').textContent=focus?'Paper details':pages[page];
  $('focus').replaceChildren();
@@ -195,13 +206,15 @@ function render(){
  if(page===5)return showAlerts();
  if(focus)paperContent($('focus'),focus,true);
  const q=searchKey($('q').value.trim()),f=$('filter').value;
- let items=(focus?candidates:group(page)).filter(x=>{
-  if(q&&!matches(x,q))return false;
+ const pool=grouped?families.map(g=>g[0]):focus?candidates:group(page);
+ let items=pool.filter(x=>{
+  const versions=grouped?variants.get(x):[x];
+  if(q&&!versions.some(v=>matches(v,q)))return false;
   if(!$('filter').selectedIndex)return true;
   if(f==='With proof link')return !!x.paper?.proofURL;
   if(f==='Read proof here')return !!x.paper?.proofHash;
-  if(f==='Status unverified')return x.tags?.includes('status-unverified');
-  if(f==='Resolution reported')return x.tags?.includes('resolution-reported');
+  if(f==='Status unverified')return x.status!=='Solved'&&versions.some(v=>v.tags?.includes('status-unverified'));
+  if(f==='Resolution reported')return versions.some(v=>v.tags?.includes('resolution-reported'));
   return focus?x.kind===f:page===0?({References:x.reference,Saved:x.saved,Liked:x.vote===1,Disliked:x.vote===-1})[f]:page===2?x.status===f:x.kind===f
  });
  if(page===2&&!focus){
@@ -213,12 +226,12 @@ function render(){
   }
   if(statusFilter!=='All')items=items.filter(x=>problemStatus(x)===statusFilter);
  }
- $('count').textContent=items.length+' '+(focus?'statement':page===0?'paper':'card')+(items.length===1?'':'s')+(focus?' · review against the source':'');
+ $('count').textContent=items.length+' '+(focus?'statement':grouped?'problem':page===0?'paper':'card')+(items.length===1?'':'s')+(focus?' · review against the source':'');
  const list=$('list');list.replaceChildren();
  if(!items.length)list.append(el('p',q||$('filter').selectedIndex||statusFilter!=='All'?'No matches. Try another filter or search.':focus?'Extract statements, choose a .tex file or add a card manually.':page===0?'Add an arXiv paper or DOI to get started.':'Open a paper to extract statements, or create a new card.','item empty'));
  for(const x of items.slice(0,display)){
   const n=el('article','','item');list.append(n);
-  if(!focus&&!page)paperContent(n,x,false);else cardContent(n,x);
+  if(!focus&&!page)paperContent(n,x,false);else cardContent(n,x,grouped?variants.get(x):null);
  }
  if(items.length>display)list.append(button('Show more',()=>{display+=40;render()},'outline'));
 }
@@ -300,7 +313,7 @@ $('addform').onsubmit=async e=>{
  }catch(e){$('addmsg').textContent=e.message}finally{$('submitpaper').disabled=false}
 };
 function linkedTo(c){return cards.filter(x=>x.id!==c.id&&(c.links?.includes(x.id)||x.links?.includes(c.id)))}
-const subjectTags=x=>(x.tags||[]).filter(t=>!['auto-import','proof-linked','source-extract','resolution-reported','status-unverified'].includes(t));
+const subjectTags=x=>(x.tags||[]).filter(t=>!['keep-separate','auto-import','proof-linked','source-extract','resolution-reported','status-unverified'].includes(t));
 const keywordCache=new WeakMap();
 function suggest(c){
  const words=x=>{
@@ -370,7 +383,26 @@ function cardLink(c,words=[]){
  if(words.length)b.append(el('small',words.join(' · ')));
  return b;
 }
-function cardContent(n,c){
+function otherForms(versions){
+ const box=el('div','','formulations');
+ const panel=details('Other formulations · '+(versions.length-1),box);
+ panel.ontoggle=()=>{
+  if(!panel.open||box.childElementCount)return;
+  for(const other of versions.slice(1)){
+   const section=el('section'),source=other.paper?.title;
+   if(source)section.append(formula(source));
+   section.append(formula(statementText(other)));
+   const actions=row(),url=other.locator?.startsWith('https://')?other.locator:other.paper?.url;
+   if(other.status!==versions[0].status)actions.append(chip(other.tags?.includes('status-unverified')?'Status unverified':other.status||'Open'));
+   if(!localOnly&&url?.startsWith('https://'))actions.append(external('Source',url));
+   actions.append(button('Open card',()=>edit(other),'outline'));
+   section.append(actions);box.append(section);
+  }
+  box.append(el('small','To list a card separately, add the tag keep-separate to it.'));
+ };
+ return panel;
+}
+function cardContent(n,c,versions){
  const header=row('between'),labels=row(),p=c.paper||{};
  if(problem(c))labels.append(chip(problemStatus(c),problemStatus(c)==='Open'));
  else if(c.kind==='Definition')labels.append(chip('Definition'));
@@ -396,6 +428,7 @@ function cardContent(n,c){
   if(!localOnly&&p.url?.startsWith('https://'))box.append(external('Paper',p.url));
   n.append(details('Source details',box));
  }
+ if(versions?.length>1)n.append(otherForms(versions));
  const tags=subjectTags(c);
  if(tags.length)n.append(el('p',tags.map(t=>'#'+t).join('   '),'sub'));
  if(c.notes)n.append(details('Private notes',formula(c.notes)));

@@ -3,7 +3,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="googlebot" content="noindex,nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'sha256-XhP5v6ehxyNDDOogkmxlT5bcyOOM+lqqsyB8Cdyllr0='; style-src 'unsafe-inline'; font-src data:; img-src data:; object-src 'none'; base-uri 'none'; form-action 'none'" >
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'sha256-CAdRlr8u9MTB5K+A9mjQTIb2aOFiRdQQAbcuPnnew6M='; style-src 'unsafe-inline'; font-src data:; img-src data:; object-src 'none'; base-uri 'none'; form-action 'none'" >
 <title>MathShelf · Research library</title>
 <style id="bookStyle">
 dialog.handbook{box-sizing:border-box;border:0;border-radius:18px;padding:0;width:min(790px,96vw);max-height:90vh;max-height:90dvh;overflow:auto;margin:auto;background:white;color:#1b3037;box-shadow:0 20px 80px #0d25342b}
@@ -71,6 +71,9 @@ dialog.handbook::backdrop{background:#12293788}
 .card-link small{display:block;margin-top:7px;color:var(--muted);font-weight:400}
 #links label,#relatedchoices label{flex-wrap:nowrap;align-items:flex-start;padding:8px 0}
 #links .math-caption,#relatedchoices .math-caption{font-size:16px}
+.formulations section{padding:12px 16px;margin:8px 0;background:#f5f7f1;border-left:2px solid var(--line);border-radius:0 8px 8px 0}
+.formulations section .prose:first-child:not(:only-of-type){font:500 14px/1.5 system-ui;color:var(--muted);margin:0}
+.formulations section .row{justify-content:flex-end}
 </style></head>
 <body spellcheck="false">
 <header><div class="row between wrap"><a class="brand" href="#"><svg viewBox="0 0 40 40" width="40" height="40" fill="none" stroke="currentColor" stroke-width="2.7"><path d="M4 34h32M7 30V8h5v22m5 0V5h5v25m8 0-5-19 5-1 5 19M7 13h5m5 11h5"/></svg>MathShelf</a><div class="row"><button id="guide">Guide · 사용법</button><button class="outline" id="account" hidden>Sign out</button></div></div></header>
@@ -397,6 +400,52 @@ function htmlCards(source,id){
  return out;
 }
 
+// Preserve quantifiers, negation, numerical thresholds and case in math.
+function problemKey(statement){
+ const s=statement.normalize('NFC')
+  .replace(/^\s*(?:(?:open )?(?:problem|question|conjecture)\s*[:.]\s*|is (?:it|the following) true (?:that )?)/i,'')
+  .replace(/\\(?:\(|\)|\[|\])|\$/g,'')
+  .replace(/\\(?:left|right|displaystyle)\b/g,'')
+  .replace(/\\(?:,|;|!|quad\b|qquad\b)/g,' ')
+  .replace(/\\(geqslant|geq|ge)(?![a-zA-Z])/g,'≥')
+  .replace(/\\(leqslant|leq|le)(?![a-zA-Z])/g,'≤')
+  .replace(/\\chi(?![a-zA-Z])/g,'χ')
+  .replace(/\\(?:overrightarrow|vec)\s*(?:\{χ\}|χ)/g,'χ⃗')
+  .replace(/\\(?:mathrm|operatorname|text)\{Forb\}/g,'Forb')
+  .replace(/\s+/g,' ').trim().replace(/[.?]$/,'').trim()
+  .replace(/\s*([≤≥=<>^_(){}.,])\s*/g,'$1')
+  .replace(/\s*[-–‑]\s*(bound(?:ed|ing)|free)\b/g,'-$1')
+  .replace(/\b(?:For all|For any|For every)\b/g,'For every')
+  .replace(/\bthere (?:exists|is) an?\b/g,'there exists a');
+ const forest=s.replace(/^(?:For every|Every) /,'')
+  .replace(/Forb(?:_\{ind\}|_ind|ind)/g,'Forbind')
+  .replace(/\\(?:vec|overrightarrow)\s*\{?([A-Z])\}?/g,'$1')
+  .replace(/\s+/g,'');
+ if(/^(For every|Every) /.test(s)){
+  if(/^(?:forest(?:[A-Z])?isχ-bounding|forest([A-Z]),?Forbind\(\1\)isχ-bounded)$/.test(forest))return 'family:forest-chi';
+  if(/^(?:orientedforest(?:[A-Z])?isχ⃗-bounding|orientedforest([A-Z]),?Forbind\(\1\)isχ⃗-bounded)$/.test(forest))return 'family:oriented-forest-dichi';
+ }
+ return 'text:'+s;
+}
+
+function problemGroups(entries,verified){
+ const indexed=entries.map(c=>[c,problemKey(c.statement)]);
+ const aliases=new Map(),groups=new Map();
+ for(const [c,key] of indexed){
+  const match=verified.get(c.id);
+  if(match&&match.statement===c.statement)aliases.set(key,match.family);
+ }
+ for(const [c,key] of indexed){
+  const id=c.tags?.includes('keep-separate')?c:aliases.get(key)||key;
+  if(!groups.has(id))groups.set(id,[]);
+  groups.get(id).push(c);
+ }
+ // Prefer a recorded resolution, then a starred or actively studied source.
+ const score=c=>8*(c.status==='Solved')+4*!!c.favorite+2*['Working on','Partial progress'].includes(c.status)+Number(!c.tags?.includes('status-unverified'));
+ return [...groups.values()].map(rows=>rows.sort((a,b)=>score(b)-score(a)));
+}
+
+
 
 
 const $=id=>document.getElementById(id),el=(tag,text='',cls='')=>{const n=document.createElement(tag);n.className=cls;n.textContent=text;return n};
@@ -450,7 +499,11 @@ const arxiv=p=>p?.url?.match(/^https:\/\/(?:www\.)?arxiv\.org\/abs\/([\w./-]+)$/
 const meta=p=>p?.url?{url:p.url,title:p.title,authors:p.authors||[],source:p.source||''}:{};
 const same=(a,b)=>key(a.paper)===key(b.paper)&&a.statement.trim()===b.statement.trim();
 const pages=['Papers','Theorem shelf','Open problems','Starred','All cards','Research alerts'];
-let imports=new Map();
+let imports=new Map(),verifiedForms=new Map();
+function indexForms(rows,stored){
+ const byId=new Map(stored.map(x=>[x.id,x.statement]));
+ return new Map(rows.filter(r=>byId.has(r.card_id)).map(r=>[r.card_id,{statement:byId.get(r.card_id),family:r.family}]));
+}
 let inbox=[],scope='',target='';
 let db,sessionUser,demo=false,library=[],cards=[],page=0,focus=null,candidates=[],editing=null,sources=[],aiReady=false,display=40;
 
@@ -480,6 +533,9 @@ async function load(){
   const id=key(v.paper);map.set(id,{...(map.get(id)||cleanPaper(v.paper)),vote:v.vote,saved:v.saved});
  }
  for(const c of stored)if(c.paper.url&&!map.has(key(c.paper)))map.set(key(c.paper),{...c.paper,archived:true});
+ const {data:forms,error:formsError}=await db.rpc('ms_verified_forms');
+ verifiedForms=indexForms(forms||[],stored);
+ if(formsError)notice('Only automatic grouping is available. Refresh to load reviewed formulations.');
  const {data:jobs,error:importError}=await db.from('ms_imports').select('source,state,added,changed').order('changed',{ascending:false}).limit(1000);
  imports=new Map((jobs||[]).map(j=>[j.source,j]));
  if(importError)notice('Automatic import status unavailable.');
@@ -585,8 +641,11 @@ function matches(x,q){
  return searchKey([p.title,p.abstract,...(p.authors||[]),x.title,x.paper?.sourceLabel,x.kind,x.statement,x.notes,x.status,x.analysis,...(x.tags||[])].join(' ')).includes(q);
 }
 function render(){
+ const families=problemGroups(group(2),verifiedForms);
+ const grouped=page===2&&!focus;
+ const variants=new Map(families.map(g=>[g[0],g]));
  $('tabs').replaceChildren(...pages.map((name,i)=>{
-  const b=button(name,()=>go(i),page===i?'active':'');b.append(el('span',group(i).length));return b
+  const b=button(name,()=>go(i),page===i?'active':'');b.append(el('span',i===2?families.length:group(i).length));return b
  }));
  $('heading').textContent=focus?'Paper details':pages[page];
  $('focus').replaceChildren();
@@ -594,13 +653,15 @@ function render(){
  if(page===5)return showAlerts();
  if(focus)paperContent($('focus'),focus,true);
  const q=searchKey($('q').value.trim()),f=$('filter').value;
- let items=(focus?candidates:group(page)).filter(x=>{
-  if(q&&!matches(x,q))return false;
+ const pool=grouped?families.map(g=>g[0]):focus?candidates:group(page);
+ let items=pool.filter(x=>{
+  const versions=grouped?variants.get(x):[x];
+  if(q&&!versions.some(v=>matches(v,q)))return false;
   if(!$('filter').selectedIndex)return true;
   if(f==='With proof link')return !!x.paper?.proofURL;
   if(f==='Read proof here')return !!x.paper?.proofHash;
-  if(f==='Status unverified')return x.tags?.includes('status-unverified');
-  if(f==='Resolution reported')return x.tags?.includes('resolution-reported');
+  if(f==='Status unverified')return x.status!=='Solved'&&versions.some(v=>v.tags?.includes('status-unverified'));
+  if(f==='Resolution reported')return versions.some(v=>v.tags?.includes('resolution-reported'));
   return focus?x.kind===f:page===0?({References:x.reference,Saved:x.saved,Liked:x.vote===1,Disliked:x.vote===-1})[f]:page===2?x.status===f:x.kind===f
  });
  if(page===2&&!focus){
@@ -612,12 +673,12 @@ function render(){
   }
   if(statusFilter!=='All')items=items.filter(x=>problemStatus(x)===statusFilter);
  }
- $('count').textContent=items.length+' '+(focus?'statement':page===0?'paper':'card')+(items.length===1?'':'s')+(focus?' · review against the source':'');
+ $('count').textContent=items.length+' '+(focus?'statement':grouped?'problem':page===0?'paper':'card')+(items.length===1?'':'s')+(focus?' · review against the source':'');
  const list=$('list');list.replaceChildren();
  if(!items.length)list.append(el('p',q||$('filter').selectedIndex||statusFilter!=='All'?'No matches. Try another filter or search.':focus?'Extract statements, choose a .tex file or add a card manually.':page===0?'Add an arXiv paper or DOI to get started.':'Open a paper to extract statements, or create a new card.','item empty'));
  for(const x of items.slice(0,display)){
   const n=el('article','','item');list.append(n);
-  if(!focus&&!page)paperContent(n,x,false);else cardContent(n,x);
+  if(!focus&&!page)paperContent(n,x,false);else cardContent(n,x,grouped?variants.get(x):null);
  }
  if(items.length>display)list.append(button('Show more',()=>{display+=40;render()},'outline'));
 }
@@ -699,7 +760,7 @@ $('addform').onsubmit=async e=>{
  }catch(e){$('addmsg').textContent=e.message}finally{$('submitpaper').disabled=false}
 };
 function linkedTo(c){return cards.filter(x=>x.id!==c.id&&(c.links?.includes(x.id)||x.links?.includes(c.id)))}
-const subjectTags=x=>(x.tags||[]).filter(t=>!['auto-import','proof-linked','source-extract','resolution-reported','status-unverified'].includes(t));
+const subjectTags=x=>(x.tags||[]).filter(t=>!['keep-separate','auto-import','proof-linked','source-extract','resolution-reported','status-unverified'].includes(t));
 const keywordCache=new WeakMap();
 function suggest(c){
  const words=x=>{
@@ -769,7 +830,26 @@ function cardLink(c,words=[]){
  if(words.length)b.append(el('small',words.join(' · ')));
  return b;
 }
-function cardContent(n,c){
+function otherForms(versions){
+ const box=el('div','','formulations');
+ const panel=details('Other formulations · '+(versions.length-1),box);
+ panel.ontoggle=()=>{
+  if(!panel.open||box.childElementCount)return;
+  for(const other of versions.slice(1)){
+   const section=el('section'),source=other.paper?.title;
+   if(source)section.append(formula(source));
+   section.append(formula(statementText(other)));
+   const actions=row(),url=other.locator?.startsWith('https://')?other.locator:other.paper?.url;
+   if(other.status!==versions[0].status)actions.append(chip(other.tags?.includes('status-unverified')?'Status unverified':other.status||'Open'));
+   if(!localOnly&&url?.startsWith('https://'))actions.append(external('Source',url));
+   actions.append(button('Open card',()=>edit(other),'outline'));
+   section.append(actions);box.append(section);
+  }
+  box.append(el('small','To list a card separately, add the tag keep-separate to it.'));
+ };
+ return panel;
+}
+function cardContent(n,c,versions){
  const header=row('between'),labels=row(),p=c.paper||{};
  if(problem(c))labels.append(chip(problemStatus(c),problemStatus(c)==='Open'));
  else if(c.kind==='Definition')labels.append(chip('Definition'));
@@ -795,6 +875,7 @@ function cardContent(n,c){
   if(!localOnly&&p.url?.startsWith('https://'))box.append(external('Paper',p.url));
   n.append(details('Source details',box));
  }
+ if(versions?.length>1)n.append(otherForms(versions));
  const tags=subjectTags(c);
  if(tags.length)n.append(el('p',tags.map(t=>'#'+t).join('   '),'sub'));
  if(c.notes)n.append(details('Private notes',formula(c.notes)));
