@@ -674,7 +674,8 @@ function recommend(c){
 function assist(c){
  const root=$('assistbody'),dlg=$('assistant'),options=recommend(c);
  root.replaceChildren(el('h3',visibleTitle(c)||'Question'),formula(statementText(c)),el('h3','Results from your library'));
- root.append(el('p','Ranked locally by links, shared tags and distinctive terms. Choose up to four results to compare.','sub'));
+ const canCompare=!localOnly&&!demo&&c.privacy==='public'&&c.statement.length<=7000;
+ const eligible=x=>canCompare&&x.privacy==='public'&&x.statement.length<=7000;
  const search=el('input'),list=el('div'),chosen=new Set(),out=el('div'),msg=el('p'),actions=row('actions');
  search.placeholder='Search all result cards';search.type='search';
  const run=button('Compare with AI',async()=>{
@@ -712,15 +713,15 @@ function assist(c){
   const shown=options.filter(({x})=>matches(x,searchKey(search.value.trim())));
   for(const {x,reasons} of shown.slice(0,max)){
    const label=el('label',visibleTitle(x)||'Select result','inline'),box=el('input'),n=el('article','','item');
-   box.type='checkbox';box.checked=chosen.has(x);box.disabled=localOnly||c.privacy!=='public'||x.privacy!=='public'||x.statement.length>7000;
+   box.type='checkbox';box.checked=chosen.has(x);box.disabled=!eligible(x);
    box.onchange=()=>{
     if(box.checked&&chosen.size>=4){box.checked=false;msg.textContent='Select at most four results.';return}
     if(box.checked)chosen.add(x);else chosen.delete(x);
     update();
    };
-   label.prepend(box);
-   n.append(label,el('small',reasons.join(' · ')||'Other library result'),formula(x.statement));
-   if(box.disabled)n.append(el('small','Local comparison only · AI requires public cards up to 7,000 characters.'));
+   if(!box.disabled){label.prepend(box);n.append(label)}
+   else if(visibleTitle(x))n.append(formula(visibleTitle(x)));
+   n.append(el('small',reasons.join(' · ')||'Other library result'),formula(x.statement));
    if(x.paper?.title)n.append(el('small',x.paper.title));
    list.append(n);
   }
@@ -728,10 +729,16 @@ function assist(c){
   if(!shown.length)list.append(el('p',options.length?'No matches.':'Save a theorem or lemma first.'));
  }
  search.oninput=()=>draw();
- if(localOnly||c.privacy!=='public')msg.textContent='Private research · local recommendations only.';
- else if(demo)msg.textContent='Sample library · AI calls are disabled.';
- else if(c.statement.length>7000)msg.textContent='Local only · problem exceeds 7,000 characters.';
- actions.append(run,count);root.append(search,list,actions,msg,out);draw();update();dlg.showModal();dlg.scrollTop=0;
+ const selectable=options.some(({x})=>eligible(x));
+ root.append(el('p','Ranked locally by links, shared tags and distinctive terms.'+(selectable?' Choose up to four results to compare.':''),'sub'));
+ root.append(search,list);
+ if(selectable){actions.append(run,count);root.append(actions)}
+ if(options.length&&options.some(({x})=>!eligible(x))){
+  const reason=localOnly?'This workspace stays offline.':demo?'AI is disabled in the sample library.':
+   'Only public research cards can be compared with AI. The limit is 7,000 characters per statement. Private cards stay available for local reading.';
+  root.append(details('AI comparison requirements',el('p',reason,'sub')));
+ }
+ root.append(msg,out);draw();update();dlg.showModal();dlg.scrollTop=0;
 }
 
 function publicEditor(){
