@@ -52,7 +52,7 @@
 <label>Tags · comma separated<input id="tags" placeholder="Tournaments, connectivity"></label>
 <label>Private notes<textarea id="notes" maxlength="40000" rows="4" placeholder="Ideas, proof attempts or next steps" spellcheck="false"></textarea></label>
 <details><summary>Linked cards <span id="linked"></span></summary><div id="links"></div></details>
-<details id="aidetails"><summary>AI notes · optional</summary><p>Only the statement goes to OpenAI. Check the response before saving.</p><button type="button" class="outline" id="explain">Explain statement</button><p id="aiinfo" role="status"></p><textarea id="analysis" rows="5" maxlength="20000" aria-label="AI notes"></textarea></details>
+<details id="aidetails"><summary>AI notes · optional</summary><p>Only the statement goes to OpenAI. Check the response before saving.</p><button type="button" class="outline" id="explain">Explain statement</button><p id="aiinfo" role="status"></p><label>Generated notes<textarea id="analysis" rows="5" maxlength="20000" spellcheck="false"></textarea></label></details>
 <div class="row between sticky"><button id="delete" type="button">Delete</button><span id="editmsg" role="status"></span><button class="primary" id="save">Save card</button></div>
 </form></dialog>
 <input type="file" id="localtex" accept=".tex,.ltx" hidden>
