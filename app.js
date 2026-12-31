@@ -1,4 +1,5 @@
-import {kinds,texCards} from './extract.mjs';
+import {kinds,texCards,findProof} from './extract.mjs?v=2';
+import {mode,paragraphs} from './notes.mjs?v=2';
 const $=id=>document.getElementById(id),el=(tag,text='',cls='')=>{const n=document.createElement(tag);n.className=cls;n.textContent=text;return n};
 const row=(cls='')=>el('div','','row '+cls),chip=(txt,hot=false)=>el('span',txt,'chip'+(hot?' warm':''));
 const button=(t,cb,css='')=>{const b=el('button',t,css);b.type='button';b.onclick=async()=>{b.disabled=true;try{await cb(b)}catch(e){notice(e.message)}finally{b.disabled=false}};return b};
@@ -104,7 +105,7 @@ async function init(){
   if(!demo&&sessionUser&&(!next||next.user.id!==sessionUser))location.replace(location.pathname);
  });
  await load();
- if(!demo){showDesk();call('mathshelf',{action:'ready'}).then(r=>aiReady=r.enabled).catch(()=>{})}
+ if(!demo){showDesk();call('mathshelf',{action:'ready'}).then(r=>{aiReady=r.enabled;if($('editor').open&&!demo)$('explain').disabled=!aiReady}).catch(()=>{})}
 }
 $('demo').disabled=true;
 init().catch(e=>notice(e.message)).finally(()=>{$('login').disabled=$('demo').disabled=false;$('login').textContent='Sign in with GitHub'});
@@ -188,6 +189,7 @@ function paperContent(n,p,full){
  if(p.url.startsWith('https://'))actions.append(external('Source',p.url));
  n.append(actions);
 }
+const localProofs=new WeakMap();
 const localCards=p=>cards.filter(c=>key(c.paper)===key(p));
 function openPaper(p){go(0,p,localCards(p))}
 async function extract(p,b){
@@ -201,7 +203,14 @@ async function extract(p,b){
 }
 function showCandidates(p,items){
  const saved=localCards(p);
- go(0,p,[...saved,...items.map(c=>({...c,paper:meta(p)})).filter(x=>!saved.some(c=>same(c,x)))]);
+ const fresh=[];
+ for(const item of items){
+  const current=saved.find(c=>same(c,{...item,paper:p}));
+  const candidate=current||{...item,paper:meta(p)};
+  if(item.proof&&item.proof.body.length<=32000&&item.kind===candidate.kind)localProofs.set(candidate,item.proof);
+  if(!current)fresh.push(candidate);
+ }
+ go(0,p,[...saved,...fresh]);
 }
 $('localtex').onchange=async()=>{
  const file=$('localtex').files[0],p=focus;$('localtex').value='';
@@ -250,7 +259,17 @@ function cardContent(n,c){
  if(c.locator&&!c.locator.startsWith('https://'))n.append(el('small',c.locator));
  if(c.tags?.length)n.append(el('p',c.tags.map(t=>'#'+t).join('   '),'sub'));
  if(c.notes)n.append(details('Private notes',formula(c.notes)));
- if(c.analysis)n.append(details('AI notes · verify with the original',formula(c.analysis)));
+ if(c.analysis){
+  const box=el('div');
+  for(const block of c.analysis.split(/\n\n/)){
+   const [name,...body]=block.split('\n');
+   if(!body.length||name.length>50){box.append(formula(block));continue}
+   box.append(el('strong',name));
+   if(name==='Proof source'&&body[0].startsWith('https://arxiv.org/html/'))box.append(el('br'),external('View original proof',body[0]));
+   else box.append(formula(body.join('\n')));
+  }
+  n.append(details('AI notes · verify with the original',box));
+ }
  const links=linkedTo(c);
  if(links.length){
   const line=row();line.append(el('small','Linked'));
@@ -294,21 +313,107 @@ function edit(c){
  $('linked').textContent='· '+(c.links?.length||0);
  for(const d of $('editform').querySelectorAll('details'))d.open=false;
  $('explain').disabled=!aiReady||demo;
- $('aiinfo').textContent=aiReady&&!demo?'Up to 20 attempts per UTC day. No notes or paper files are sent.':demo?'Unavailable in sample mode.':'Add MATHSHELF_OPENAI_KEY to Supabase Edge Function secrets and reload to enable.';
+ $('aiinfo').textContent=aiReady&&!demo?'Up to 20 attempts per UTC day. Private notes are excluded.':demo?'Unavailable in sample mode.':'Add MATHSHELF_OPENAI_KEY to Supabase Edge Function secrets and reload to enable.';
+ contextUI();relatedChoices(c);
+ if(localProofs.has(c))setProof({proof:localProofs.get(c)});
  $('editor').showModal();
 }
-$('explain').onclick=async()=>{
- const c=editing,statement=$('statement').value.trim();
+let attached=null,epoch=0;
+function contextKey(){
+ return JSON.stringify([$('kind').value,$('statement').value.trim(),sources[$('source').selectedIndex]?.url,$('locator').value]);
+}
+function paperId(){
+ const url=sources[$('source').selectedIndex]?.url;
+ const loc=$('locator').value;
+ const id=arxiv({url}),explicit=loc.match(/^https:\/\/arxiv\.org\/html\/([\w./-]+)(?:#|$)/)?.[1];
+ if(explicit&&id&&explicit.replace(/v\d+$/,'')===id.replace(/v\d+$/,''))return explicit;
+ return id||explicit;
+}
+function contextUI(){
+ epoch++;attached=null;
+ const type=mode($('kind').value);
+ $('proofbox').hidden=type!=='result';
+ $('librarybox').hidden=type!=='problem';
+ $('findproof').hidden=!paperId()||demo;
+ $('proofview').replaceChildren();
+ $('proofstatus').textContent=paperId()&&!demo?'Generate notes checks arXiv for a matching proof first.':'Select an original .tex file to include a matching proof.';
+ $('aiabout').textContent=type==='result'?'Proof strategy and sketch require a matched proof. You can review the numbered passages here.':type==='problem'?'Explore motivation, known results, tentative approaches, obstacles and related results. A research question is not assumed to be open.':'Explain the conditions, meaning and boundary cases of this definition.';
+ $('explain').textContent=type==='problem'?'Generate research notes':'Generate notes';
+ $('explain').disabled=!aiReady||demo;
+ $('findproof').disabled=false;
+}
+function relatedChoices(c){
+ const box=$('relatedchoices');box.replaceChildren();
+ const options=cards.filter(x=>x.id!==c.id&&mode(x.kind)==='result'&&x.statement.length<=3500);
+ const picks=[...new Set([...linkedTo(c),...suggest(c).map(([x])=>x),...options])].filter(x=>options.includes(x));
+ if(!picks.length)box.append(el('small','No eligible result cards yet.'));
+ for(const x of picks){
+  const label=el('label',x.title,'inline'),input=el('input');input.type='checkbox';input.value=x.id;label.prepend(input);
+  const wrap=el('div');wrap.append(label,details('Review statement',formula(x.statement)));box.append(wrap);
+ }
+}
+function setProof(result){
+ const p=result?.proof;
+ attached={key:contextKey(),proof:p||null};
+ const box=$('proofview');box.replaceChildren();
+ $('proofstatus').textContent=p?'Matched proof · '+p.body.length.toLocaleString()+' characters':result?.reason||'No match. Proof sections will be omitted.';
+ if(!p)return;
+ const content=el('div');
+ content.append(p.source.startsWith('https://arxiv.org/')?external('View original proof',p.source):el('small',p.source));
+ for(const line of paragraphs(p.body)){
+  const para=el('div');para.append(chip(line.id),formula(line.text));content.append(para);
+ }
+ box.append(details('Review proof passages',content),button('Use statement only',()=>setProof({reason:'Proof excluded from this request.'})));
+}
+async function searchProof(){
+ const id=paperId(),now=epoch;
+ if(!id||demo||mode($('kind').value)!=='result')return;
+ const statement=$('statement').value.trim();
  if(!statement||statement.length>7000){$('aiinfo').textContent='Use a statement of 1–7,000 characters.';return}
- if(!confirm('Send the statement above to OpenAI for analysis using your API credits? This replaces the AI notes in this form.'))return;
- $('explain').disabled=true;$('aiinfo').textContent='Analyzing statement…';
+ $('proofstatus').textContent='Looking for an exact statement and a matching proof…';
+ $('findproof').disabled=true;$('explain').disabled=true;
  try{
-  const result=await call('mathshelf',{action:'explain',statement});
-  if(editing!==c||statement!==$('statement').value.trim())return;
-  if(!result.answer)throw Error(result.error==='limit'?'Daily limit reached.':'Could not generate notes. Check API key and credits.');
-  $('analysis').value=result.answer;$('aiinfo').textContent='Generated notes. Review before saving.';
- }catch(e){$('aiinfo').textContent=e.message}finally{if(editing===c)$('explain').disabled=false}
+  const data=await call('mathshelf',{action:'proof',id,kind:$('kind').value,statement,locator:$('locator').value});
+  if(epoch===now)setProof(data);
+ }catch{if(epoch===now)setProof({reason:'arXiv lookup failed. Retry or choose an original .tex file.'})}
+ finally{if(epoch===now){$('findproof').disabled=false;$('explain').disabled=!aiReady||demo}}
+}
+$('findproof').onclick=searchProof;
+$('prooftex').onchange=async()=>{
+ const file=$('prooftex').files[0],now=++epoch;$('prooftex').value='';
+ if(!file)return;
+ $('explain').disabled=!aiReady||demo;$('findproof').disabled=false;attached=null;
+ if(file.size>3000000)return setProof({reason:'Choose a .tex file smaller than 3 MB.'});
+ try{
+  const rows=texCards(await file.text(),'Local source');
+  if(now===epoch)setProof(findProof(rows,$('kind').value,$('statement').value,$('locator').value));
+ }catch{if(now===epoch)setProof({reason:'Could not read source.'})}
 };
+for(const k of ['statement','kind','source','locator'])$(k).addEventListener('input',contextUI);
+$('editor').addEventListener('close',()=>{if($('editor').open)return;epoch++;attached=null;$('proofview').replaceChildren()});
+$('explain').onclick=async()=>{
+ const now=epoch,kind=$('kind').value,statement=$('statement').value.trim(),type=mode(kind);
+ if(!statement||statement.length>7000){$('aiinfo').textContent='Use a statement of 1–7,000 characters.';return}
+ if(type==='result'&&paperId()&&attached?.key!==contextKey())await searchProof();
+ if(epoch!==now||!$('editor').open)return;
+ const proof=type==='result'&&attached?.key===contextKey()?attached.proof:null;
+ const related=type==='problem'?[...$('relatedchoices').querySelectorAll('input:checked')].map(n=>cards.find(x=>x.id===n.value)).filter(Boolean).map(({title,statement})=>({title,statement})):[];
+ if(related.length>4){$('aiinfo').textContent='Choose up to four library results.';return}
+ const summary=proof?' and the matched proof ('+proof.source+', '+proof.body.length+' characters)':related.length?' and these library titles and statements: '+related.map(r=>r.title).join(', '):' only';
+ if(!confirm('Send the card type and statement'+summary+' to OpenAI using API credits?'+(type==='result'&&!proof?'\nNo original proof included. Proof sections will be omitted.':'')+'\nNew notes will replace this draft. Your private notes are excluded.'))return;
+ $('explain').disabled=true;$('findproof').disabled=true;$('aiinfo').textContent='Generating notes…';
+ const old=$('analysis').value;
+ try{
+  const result=await call('mathshelf',{action:'explain',kind,statement,proof,related});
+  if(now!==epoch)return;
+  if(!result.answer)throw Error(result.error==='limit'?'Daily limit reached.':'Could not generate notes. Check the connection, API key and credits.');
+  if(old!==$('analysis').value){$('aiinfo').textContent='Draft changed during generation. Your edits were kept.';return}
+  $('analysis').value=result.answer;
+  $('aiinfo').textContent='Review the notes before saving. '+(proof?'Compare [P…] citations with the proof passages.':'');
+ }catch(e){if(epoch===now)$('aiinfo').textContent=e.message}
+ finally{if(epoch===now){$('explain').disabled=false;$('findproof').disabled=false}}
+};
+function hasCurrentProof(c){return $('editor').open&&mode(c.kind)==='result'&&attached?.proof&&attached.key===contextKey()}
 async function persist(c,remove=false){
  const id=c.id,stamp=c.updated_at;
  let stored={...c,updated_at:new Date().toISOString()};
@@ -320,7 +425,10 @@ async function persist(c,remove=false){
   stored=data;
  }else stored.id=id||crypto.randomUUID();
  cards=cards.filter(x=>x.id!==id);
- if(!remove)cards.unshift(stored);
+ if(!remove){
+  if(hasCurrentProof(c))localProofs.set(stored,attached.proof);
+  cards.unshift(stored);
+ }
  if(focus){
   const pending=candidates.filter(x=>!x.id&&!same(x,c));
   candidates=[...localCards(focus),...pending];
@@ -336,7 +444,7 @@ $('editform').onsubmit=async e=>{
  c.favorite=$('favorite').checked;c.status=$('progress').value;c.paper=meta(sources[$('source').selectedIndex]);
  c.links=[...$('links').querySelectorAll('input:checked')].map(b=>b.value);
  if(cards.some(x=>x.id!==c.id&&same(c,x))){$('editmsg').textContent='This statement is already saved.';return}
- if(c.analysis&&c.statement!==editing.statement&&editing.analysis===c.analysis&&!confirm('The statement changed. Keep the previous AI notes?'))return;
+ if(c.analysis&&(c.statement!==editing.statement||c.kind!==editing.kind||key(c.paper)!==key(editing.paper))&&editing.analysis===c.analysis&&!confirm('Statement, type or source changed. Keep the previous AI notes?'))return;
  $('save').disabled=true;
  try{
   await persist(c);$('editor').close();

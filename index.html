@@ -5,8 +5,8 @@
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self' https://kjjjkhsdjfvbfdfikqzj.supabase.co; img-src data:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>MathShelf · Research library</title>
-<link rel="stylesheet" href="katex/katex.min.css"><link rel="stylesheet" href="style.css">
-<script defer src="supabase.js"></script><script defer src="katex/katex.min.js"></script><script defer src="preferences.js"></script><script type="module" src="app.js"></script>
+<link rel="stylesheet" href="katex/katex.min.css"><link rel="stylesheet" href="style.css?v=2">
+<script defer src="supabase.js"></script><script defer src="katex/katex.min.js"></script><script defer src="preferences.js"></script><script type="module" src="app.js?v=2"></script>
 </head>
 <body>
 <header><div class="row between wrap"><a class="brand" href="./"><svg viewBox="0 0 40 40" width="40" height="40" fill="none" stroke="currentColor" stroke-width="2.7"><path d="M4 34h32M7 30V8h5v22m5 0V5h5v25m8 0-5-19 5-1 5 19M7 13h5m5 11h5"/></svg>MathShelf</a><div class="row"><a class="gd" href="https://seokbeom-k.github.io/GraphDigest-Pages/" target="_blank" rel="noopener">GraphDigest ↗</a><button id="guide">Guide</button><button class="outline" id="account" hidden>Sign out</button></div></div></header>
@@ -37,7 +37,7 @@
 <h3>Start with a paper</h3><p>References, saved papers and ratings are read from GraphDigest. Refresh to see updates. Add paper saves a new reference to both libraries and affects future recommendations. Cards and notes are private to MathShelf.</p>
 <h3>Check the source</h3><p>Open a paper and extract from arXiv, or read a local .tex file. Review the candidates before saving. A label like Question is not proof that a problem is still open. Extraction can miss nonstandard environments, flatten formatting or leave custom macros unresolved. It reads up to 300 statements at once.</p>
 <h3>Keep context</h3><p>Use New card to add your own result or question. Link cards in the editor. Saving retains a snapshot of the source title and URL even if the original GraphDigest entry is later removed.</p>
-<h3>Optional AI notes</h3><p>Explain sends only the selected statement to OpenAI after confirmation. Never send confidential material without permission. Review any generated text before saving. Limit of 20 attempts per UTC day. Suggestions under Related use local keyword overlap.</p></dialog>
+<h3>Optional AI notes</h3><p>Proof lookup compares your statement with arXiv in the private MathShelf function. Only confirmed inputs go to OpenAI. Generate notes can include a matched proof or up to four selected result cards. Numbered citations point to the extracted passages. They do not guarantee correctness. Never send confidential material without permission. Review any generated text before saving. Limit of 20 attempts per UTC day. Suggestions under Related use local keyword overlap.</p></dialog>
 <dialog id="add"><div class="row between"><h2>Add a paper</h2><button data-close>Cancel</button></div>
 <form id="addform"><label>arXiv ID, DOI or paper URL<input id="url" maxlength="1500" required placeholder="2606.29336" autocomplete="off"></label>
 <p>This adds the paper to GraphDigest References and opens it here. Your notes and cards stay in MathShelf.</p>
@@ -52,7 +52,12 @@
 <label>Tags · comma separated<input id="tags" placeholder="Tournaments, connectivity"></label>
 <label>Private notes<textarea id="notes" maxlength="40000" rows="4" placeholder="Ideas, proof attempts or next steps" spellcheck="false"></textarea></label>
 <details><summary>Linked cards <span id="linked"></span></summary><div id="links"></div></details>
-<details id="aidetails"><summary>AI notes · optional</summary><p>Only the statement goes to OpenAI. Check the response before saving.</p><button type="button" class="outline" id="explain">Explain statement</button><p id="aiinfo" role="status"></p><label>Generated notes<textarea id="analysis" rows="5" maxlength="20000" spellcheck="false"></textarea></label></details>
+<details id="aidetails"><summary>AI notes · optional</summary><p id="aiabout"></p>
+<div id="proofbox"><small>arXiv matching checks the statement through MathShelf. Local .tex files are parsed in this browser. Only the matched proof is eligible for AI analysis.</small>
+<div class="row"><button id="findproof" type="button" class="outline">Find original proof</button><label class="texpick">Original .tex file<input id="prooftex" type="file" accept=".tex,.ltx"></label></div>
+<p id="proofstatus" role="status"></p><div id="proofview"></div></div>
+<details id="librarybox"><summary>Include library results · optional</summary><p>Choose up to four titles and statements to send with this question. Results over 3,500 characters are omitted.</p><div id="relatedchoices"></div></details>
+<button type="button" class="outline" id="explain">Explain statement</button><p id="aiinfo" role="status"></p><label>Generated notes<textarea id="analysis" rows="12" maxlength="20000" spellcheck="false"></textarea></label></details>
 <div class="row between sticky"><button id="delete" type="button">Delete</button><span id="editmsg" role="status"></span><button class="primary" id="save">Save card</button></div>
 </form></dialog>
 <input type="file" id="localtex" accept=".tex,.ltx" hidden>
