@@ -13,3 +13,9 @@
 #watchfields{border-block:1px solid var(--line);padding:14px 0}
 #watchfields label{margin:10px 0}
 #watchfields small{display:block;line-height:1.5}
+#vault{margin:14px 0 22px;padding:18px;background:#eff4ea;border-radius:12px}
+#vault h3{margin:0}
+#outgoing pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto;padding:15px;background:#edf2eb;color:#15382c}
+#mailPrefs{font-size:13px;line-height:1.4;align-items:flex-start}
+#idle,#privacyInfo{display:block;line-height:1.4;margin:8px 0}
+[hidden]{display:none!important}

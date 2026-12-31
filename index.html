@@ -6,10 +6,10 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self' https://kjjjkhsdjfvbfdfikqzj.supabase.co; img-src data:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>MathShelf · Research library</title>
 <link rel="stylesheet" href="katex/katex.min.css"><link rel="stylesheet" href="style.css?v=5">
-<script defer src="supabase.js"></script><script defer src="katex/katex.min.js"></script><script defer src="preferences.js"></script><script type="module" src="app.js?v=5"></script>
+<script defer src="supabase.js"></script><script defer src="katex/katex.min.js"></script><script defer src="preferences.js"></script><script defer src="session.js?v=1"></script><script defer src="vault.js?v=1"></script><script defer src="privacy.js?v=1"></script><script type="module" src="app.js?v=6"></script>
 </head>
-<body>
-<header><div class="row between wrap"><a class="brand" href="./"><svg viewBox="0 0 40 40" width="40" height="40" fill="none" stroke="currentColor" stroke-width="2.7"><path d="M4 34h32M7 30V8h5v22m5 0V5h5v25m8 0-5-19 5-1 5 19M7 13h5m5 11h5"/></svg>MathShelf</a><div class="row"><a class="gd" href="https://seokbeom-k.github.io/GraphDigest-Pages/" target="_blank" rel="noopener">GraphDigest ↗</a><button id="guide">Guide</button><button class="outline" id="account" hidden>Sign out</button></div></div></header>
+<body spellcheck="false">
+<header><div class="row between wrap"><a class="brand" href="./"><svg viewBox="0 0 40 40" width="40" height="40" fill="none" stroke="currentColor" stroke-width="2.7"><path d="M4 34h32M7 30V8h5v22m5 0V5h5v25m8 0-5-19 5-1 5 19M7 13h5m5 11h5"/></svg>MathShelf</a><div class="row"><a class="gd" href="https://seokbeom-k.github.io/GraphDigest-Pages/" target="_blank" rel="noopener">GraphDigest ↗</a><a class="localLink" href="local.html" target="_blank" rel="noopener noreferrer">Confidential workspace ↗</a><button id="guide">Guide</button><button class="outline" id="account" hidden>Sign out</button></div></div></header>
 <div id="notice" role="status" hidden></div>
 <main class="wrap">
 <section id="guest">
@@ -17,14 +17,14 @@
 <h1>Theorems, questions<br>and <em>the links between.</em></h1>
 <p>Collect results from papers, connect them to open problems and keep your own research notes alongside the source.</p>
 <div class="row"><button class="primary" id="login" disabled>Checking session…</button><button id="demo">Explore a sample →</button></div>
-<small>Uses your GraphDigest GitHub sign-in. Your library is private.</small></div>
+<small>Cloud cards sync to Supabase. For unpublished work use the confidential workspace.</small></div>
 <div class="figure"><svg id="graph" viewBox="0 0 420 388" aria-label="Illustration of a directed graph"></svg><div>Fig. 01 &nbsp; / &nbsp; A regular tournament on seven vertices</div></div></div>
 <div class="features"><article><span>01</span><h3>Paper library</h3><p>Bring in references, saved articles and ratings from GraphDigest.</p></article><article><span>02</span><h3>Theorem shelf</h3><p>Extract statements, check the source and copy the mathematics as LaTeX.</p></article><article><span>03</span><h3>Open problems</h3><p>Track progress, link useful lemmas and record attempts in private notes.</p></article></div>
 </section>
 <section id="desk" hidden>
 <div class="layout"><aside>
 <div id="identity" class="eyebrow">Private library</div><nav id="tabs"></nav>
-<div id="asidefoot"><button id="refresh">↻ &nbsp; Refresh library</button><small id="sync"></small></div>
+<div id="asidefoot"><label class="inline" id="mailPrefs" hidden><input type="checkbox" id="showTitles">Include related reference and liked-paper titles in email</label><small id="idle">Cloud session signs out after 30 minutes of inactivity.</small><button id="refresh">↻ &nbsp; Refresh library</button><small id="sync"></small></div>
 </aside>
 <div class="workspace">
 <div class="row between"><h2 id="heading">Papers</h2><div class="row"><button class="outline" id="manual">+ New card</button><button id="import" class="primary">+ Add paper</button></div></div>
@@ -35,7 +35,7 @@
 </main>
 <dialog id="info"><div class="row between"><h2>Using MathShelf</h2><button data-close>Close ×</button></div>
 <h3>Start with a paper</h3><p>References, saved papers and ratings are read from GraphDigest. Refresh to see updates. Add paper saves a new reference to both libraries and affects future recommendations. Cards and notes are private to MathShelf.</p>
-<h3>Check the source</h3><p>Open a paper and extract from arXiv, or read a local .tex file. Review the candidates before saving. A label like Question is not proof that a problem is still open. Extraction can miss nonstandard environments, flatten formatting or leave custom macros unresolved. It reads up to 300 statements at once.</p>
+<h3>Check the source</h3><p>Open a paper and extract from arXiv, or read a public .tex file. Review the candidates before saving. A label like Question is not proof that a problem is still open. Extraction can miss nonstandard environments, flatten formatting or leave custom macros unresolved. It reads up to 300 statements at once.</p>
 <h3>Keep context</h3><p>Use New card to add your own result or question. Link cards in the editor. Saving retains a snapshot of the source title and URL even if the original GraphDigest entry is later removed.</p>
 <h3>Optional AI notes</h3><p>Proof lookup compares your statement with arXiv in the private MathShelf function. Only confirmed inputs go to OpenAI. Generate notes can include a matched proof or up to four selected result cards. Numbered citations point to the extracted passages. They do not guarantee correctness. Never send confidential material without permission. Review any generated text before saving. Limit of 20 attempts per UTC day. Suggestions under Related use local keyword overlap.</p></dialog>
 <dialog id="add"><div class="row between"><h2>Add a paper</h2><button data-close>Cancel</button></div>
@@ -43,7 +43,9 @@
 <p>This adds the paper to GraphDigest References and opens it here. Your notes and cards stay in MathShelf.</p>
 <p id="addmsg" role="status"></p><button class="primary" id="submitpaper">Import reference</button></form></dialog>
 <dialog id="editor"><div class="row between"><h2 id="editheading">New card</h2><button data-close>Cancel</button></div>
-<form id="editform">
+<form id="editform" autocomplete="off">
+<label>Research privacy<select id="privacy"><option value="private">Private research · cloud, no AI</option><option value="public">Public research · eligible for AI</option></select></label>
+<small id="privacyInfo">Both levels save to your owner library. Public research allows AI access after saving. For device-only storage, use the confidential workspace.</small>
 <div class="row"><label>Type<select id="kind"></select></label><label id="statusfield">Progress<select id="progress"></select></label><label class="inline"><input type="checkbox" id="favorite"> Starred</label></div>
 <label>Title<input id="title" required maxlength="500" placeholder="A short title or theorem number"></label>
 <label>Statement · use $…$ for mathematics<textarea id="statement" required maxlength="30000" rows="5" spellcheck="false"></textarea></label>
@@ -52,7 +54,7 @@
 <label>Tags · comma separated<input id="tags" placeholder="Tournaments, connectivity"></label>
 <div id="watchfields" hidden>
 <label class="inline"><input type="checkbox" id="watch">Track new and revised papers in GraphDigest</label>
-<small>Paused while On hold or Solved. Your digest shows public evidence and the optional label below. Leave it blank to show just the card type.</small>
+<small>Paused while On hold or Solved. Private cards use only the card type. Public cards can include a label. Leave it blank to show just the card type.</small>
 <label>Email label · optional<input id="mailLabel" maxlength="100" placeholder="Project A"></label>
 <label class="inline"><input type="checkbox" id="compareai">Automatically compare matches with AI</label>
 <small>Uses API credits. Sends this statement and a matched paper’s public title and abstract to OpenAI via Supabase. Private notes stay in your library.</small>
@@ -60,8 +62,8 @@
 <label>Private notes<textarea id="notes" maxlength="40000" rows="4" placeholder="Ideas, proof attempts or next steps" spellcheck="false"></textarea></label>
 <details><summary>Linked cards <span id="linked"></span></summary><div id="links"></div></details>
 <details id="aidetails"><summary>AI notes · optional</summary><p>GPT-5.4 checks assumptions, conventions and possible counterexamples before explaining the statement. Mathematical context is a starting point for verification.</p><p id="aiabout"></p>
-<div id="proofbox"><small>arXiv matching checks the statement through MathShelf. Local .tex files are parsed in this browser. Only the matched proof is eligible for AI analysis.</small>
-<div class="row"><button id="findproof" type="button" class="outline">Find original proof</button><label class="texpick">Original .tex file<input id="prooftex" type="file" accept=".tex,.ltx"></label></div>
+<div id="proofbox"><small>arXiv matching checks the statement through MathShelf. Only select a published source. Files are parsed in this browser. Only the matched proof is eligible for AI analysis.</small>
+<div class="row"><button id="findproof" type="button" class="outline">Find original proof</button><label class="texpick">Public .tex file<input id="prooftex" type="file" accept=".tex,.ltx"></label></div>
 <p id="proofstatus" role="status"></p><div id="proofview"></div></div>
 <details id="librarybox"><summary>Include library results · optional</summary><p>Choose up to four titles and statements to send with this question. Results over 3,500 characters are omitted.</p><div id="relatedchoices"></div></details>
 <button type="button" class="outline" id="explain">Explain statement</button><p id="aiinfo" role="status"></p><label>Generated notes<textarea id="analysis" rows="12" maxlength="20000" spellcheck="false"></textarea></label></details>
@@ -69,4 +71,9 @@
 </form></dialog>
 <input type="file" id="localtex" accept=".tex,.ltx" hidden>
 <dialog id="assistant"><div class="row between"><h2>OpenProblem Assistant</h2><button data-close>Close</button></div><div id="assistbody"></div></dialog>
+<dialog id="outgoing"><h2>Review AI input</h2><p>Only public material is eligible. This is the data prepared by Supabase for OpenAI. API credits apply. Provider retention may apply.</p><p id="flags"></p><pre id="outData"></pre><form method="dialog" class="row"><button value="cancel">Cancel</button><button value="send" id="approve" class="primary">Send to OpenAI</button></form></dialog>
+<div id="vault" hidden><h3>Confidential manuscript · local only</h3>
+<p>Cards live in this tab only. Download an encrypted copy before closing. Save the passphrase separately. There is no recovery.</p>
+<div class="row"><button id="readTex">Read .tex</button><button id="saveFile">Download encrypted cards</button><button id="openFile">Open encrypted cards</button><input hidden type="file" id="cipher" accept=".msvault"></div></div>
+<dialog id="unlock"><form id="keyForm" autocomplete="off"><h3 id="purpose"></h3><label>Passphrase · at least 12 characters<input required minlength="12" type="password" autocomplete="new-password" id="pass"></label><label id="repeatLabel">Repeat passphrase<input type="password" autocomplete="new-password" id="repeatPass"></label><p id="keyError" role="alert"></p><div class="row"><button type="button" data-close>Cancel</button><button class="primary" id="keySubmit">Continue</button></div></form></dialog>
 </body></html>

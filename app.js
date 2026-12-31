@@ -5,6 +5,8 @@ const row=(cls='')=>el('div','','row '+cls),chip=(txt,hot=false)=>el('span',txt,
 const button=(t,cb,css='')=>{const b=el('button',t,css);b.type='button';b.onclick=async()=>{b.disabled=true;try{await cb(b)}catch(e){notice(e.message)}finally{b.disabled=false}};return b};
 const external=(t,url)=>{const a=el('a',t+' ↗');if(/^https:\/\/[^\s]+$/.test(url)){a.href=url;a.target='_blank';a.rel='noopener noreferrer'}return a};
 const opt=(n,items)=>n.replaceChildren(...items.map(x=>Array.isArray(x)?new Option(x[1],x[0]):new Option(x,x)));
+const localOnly=document.documentElement.dataset.mode==='local';
+let dirty=false;
 let timer;
 function notice(t){$('notice').textContent=t;$('notice').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('notice').hidden=true,5500)}
 function formula(value){
@@ -55,6 +57,7 @@ let db,sessionUser,demo=false,library=[],cards=[],page=0,focus=null,candidates=[
 $('guide').onclick=()=>$('info').showModal();
 for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>b.closest('dialog').close();
 async function call(name,body){
+ if(localOnly||demo)throw Error('Network disabled.');
  const {data,error}=await db.functions.invoke(name,{body});
  if(error||!data)throw Error('Connection failed. Check your sign-in and try again.');
  return data;
@@ -78,6 +81,8 @@ async function load(){
  }
  for(const c of stored)if(c.paper.url&&!map.has(key(c.paper)))map.set(key(c.paper),{...c.paper,archived:true});
  const alerts=await rows('ms_alerts','created_at',true).catch(()=>{notice('Alerts unavailable. Refresh to retry.');return []});
+ const pref=await db.from('ms_settings').select('mail_titles').eq('id',1).maybeSingle();
+ $('mailPrefs').hidden=!!pref.error;$('showTitles').checked=pref.data?.mail_titles===true;
  library=[...map.values()];cards=stored;inbox=alerts;
 }
 function showDesk(){
@@ -86,14 +91,23 @@ function showDesk(){
  $('identity').textContent=demo?'Sample library':'Private library';
  $('sync').textContent=demo?'Changes disappear when you leave.':'Connected to GraphDigest';
  $('refresh').hidden=demo;$('import').hidden=demo;
- if(demo||!openAlert())go(0);
+ if(localOnly||demo||!openAlert())go(0);
 }
+$('showTitles').onchange=async e=>{
+ const b=e.target;b.disabled=true;
+ try{
+  const {error}=await db.from('ms_settings').upsert({id:1,mail_titles:b.checked}).select('id').single();
+  if(error)throw error;
+  notice('Email privacy updated.');
+ }catch{b.checked=!b.checked;notice('Preference not saved.')}finally{b.disabled=false}
+};
 async function init(){
+ if(localOnly){setTimeout(startLocal,0);return}
  const config=await fetch('sync.json',{cache:'no-store'}).then(r=>r.json());
  db=supabase.createClient(config.url,config.key,{auth:{flowType:'pkce',detectSessionInUrl:false,storageKey:'gd.owner.v1'}});
  const code=new URL(location.href).searchParams.get('code');
  if(code){
-  history.replaceState({},'',location.pathname);
+  localStorage.removeItem('research.active.v1');history.replaceState({},'',location.pathname);
   const {error}=await db.auth.exchangeCodeForSession(code);
   if(error)throw Error('This sign-in link expired. Please sign in again.');
  }
@@ -102,6 +116,7 @@ async function init(){
  const {data,error}=await db.rpc('gd_is_owner');
  if(error)throw Error('Could not verify your account. Please reload.');
  if(!data){await db.auth.signOut({scope:'local'});throw Error('This library is restricted to its owner. You can explore the sample.')}
+ if(!protectSession(db,()=>location.replace(location.pathname))())return;
  sessionUser=session.user.id;
  db.auth.onAuthStateChange((event,next)=>{
   if(!demo&&sessionUser&&(!next||next.user.id!==sessionUser))location.replace(location.pathname);
@@ -189,10 +204,10 @@ function paperContent(n,p,full){
  if(!full)actions.append(button('Open paper',()=>openPaper(p),'outline'));
  else{
   actions.append(button('← Papers',()=>go(0)));
-  if(arxiv(p))actions.append(button('Extract from arXiv',b=>extract(p,b),'primary'));
+  if(!localOnly&&arxiv(p))actions.append(button('Extract from arXiv',b=>extract(p,b),'primary'));
   actions.append(button('Read .tex file',()=>$('localtex').click(),'outline'));
  }
- if(p.url.startsWith('https://'))actions.append(external('Source',p.url));
+ if(!localOnly&&p.url.startsWith('https://'))actions.append(external('Source',p.url));
  n.append(actions);
 }
 const localProofs=new WeakMap();
@@ -221,6 +236,7 @@ function showCandidates(p,items){
 $('localtex').onchange=async()=>{
  const file=$('localtex').files[0],p=focus;$('localtex').value='';
  if(!file||!p)return;
+ if(!localOnly&&!confirm('Cloud import is for public sources only. For an unpublished manuscript, cancel and open the confidential workspace.'))return;
  if(file.size>3000000)return notice('Choose a .tex file smaller than 3 MB.');
  const items=texCards(await file.text(),'Local source');
  if(!items.length)return notice('No standard theorem environments detected.');
@@ -253,11 +269,11 @@ function suggest(c){
 }
 function cardContent(n,c){
  const header=row('between'),labels=row(),p=c.paper||{};
- labels.append(chip(c.kind,problem(c)));
+ labels.append(chip(c.kind,problem(c)),chip(localOnly?'Confidential':c.privacy==='public'?'Public research':'Private research'));
  if(problem(c)&&c.status)labels.append(chip(c.status));
  if(focus)labels.append(chip(c.id?'Saved':'Candidate'));
  header.append(labels);
- if(c.id&&problem(c))labels.append(chip(c.watch===false||['Solved','On hold'].includes(c.status)?'Tracking paused':c.compare_ai?'Tracking · AI':'Tracking'));
+ if(!localOnly&&c.id&&problem(c))labels.append(chip(c.watch===false||['Solved','On hold'].includes(c.status)?'Tracking paused':c.compare_ai?'Tracking · AI':'Tracking'));
  if(c.id)header.append(button(c.favorite?'★':'☆',async()=>{
   await persist({...c,favorite:!c.favorite});
  },'star'));
@@ -303,7 +319,7 @@ function cardContent(n,c){
   if(count)actions.append(button('Alerts · '+count,()=>go(5,null,[],c.id),'outline'));
  }
  const link=c.locator?.startsWith('https://')?c.locator:p.url;
- if(link?.startsWith('https://'))actions.append(external('Source',link));
+ if(!localOnly&&link?.startsWith('https://'))actions.append(external('Source',link));
  n.append(actions);
 }
 opt($('kind'),kinds);opt($('progress'),states);
@@ -312,6 +328,7 @@ $('kind').onchange=()=>$('watchfields').hidden=$('statusfield').hidden=!problem(
 $('statement').oninput=()=>$('preview').replaceChildren(formula($('statement').value));
 function edit(c){
  editing=c;
+ $('privacy').value=localOnly?'local':c.privacy||'private';
  $('editheading').textContent=c.id?'Edit card':'New card';
  $('editmsg').textContent='';$('delete').hidden=!c.id;
  for(const k of ['kind','title','statement','notes','locator','analysis'])$(k).value=c[k]||'';
@@ -358,11 +375,11 @@ function contextUI(){
  $('aiabout').textContent=type==='result'?'Proof strategy and sketch require a matched proof. You can review the numbered passages here.':type==='problem'?'Explore motivation, known results, tentative approaches, obstacles and related results. A research question is not assumed to be open.':'Explain the conditions, meaning and boundary cases of this definition.';
  $('explain').textContent=type==='problem'?'Generate research notes':'Generate notes';
  $('explain').disabled=!aiReady||demo;
- $('findproof').disabled=false;
+ $('findproof').disabled=false;privacyUI();
 }
 function relatedChoices(c){
  const box=$('relatedchoices');box.replaceChildren();
- const options=cards.filter(x=>x.id!==c.id&&mode(x.kind)==='result'&&x.statement.length<=3500);
+ const options=cards.filter(x=>x.privacy==='public'&&x.id!==c.id&&mode(x.kind)==='result'&&x.statement.length<=3500);
  const picks=[...new Set([...linkedTo(c),...suggest(c).map(([x])=>x),...options])].filter(x=>options.includes(x));
  if(!picks.length)box.append(el('small','No eligible result cards yet.'));
  for(const x of picks){
@@ -385,13 +402,14 @@ function setProof(result){
 }
 async function searchProof(){
  const id=paperId(),now=epoch;
- if(!id||demo||mode($('kind').value)!=='result')return;
+ if(!id||demo||!publicEditor()||mode($('kind').value)!=='result')return;
  const statement=$('statement').value.trim();
+ if(privacyFlags(statement).some(f=>['email','personal path','secret or identifier','confidential marking'].includes(f))){$('aiinfo').textContent='Private identifiers detected. Edit your statement first.';return}
  if(!statement||statement.length>7000){$('aiinfo').textContent='Use a statement of 1–7,000 characters.';return}
  $('proofstatus').textContent='Looking for an exact statement and a matching proof…';
  $('findproof').disabled=true;$('explain').disabled=true;
  try{
-  const data=await call('mathshelf',{action:'proof',id,kind:$('kind').value,statement,locator:$('locator').value});
+  const data=await call('mathshelf',{action:'proof',ids:[editing.id],approved:true,privacy:'public',id,kind:$('kind').value,statement,locator:$('locator').value});
   if(epoch===now)setProof(data);
  }catch{if(epoch===now)setProof({reason:'arXiv lookup failed. Retry or choose an original .tex file.'})}
  finally{if(epoch===now){$('findproof').disabled=false;$('explain').disabled=!aiReady||demo}}
@@ -399,7 +417,7 @@ async function searchProof(){
 $('findproof').onclick=searchProof;
 $('prooftex').onchange=async()=>{
  const file=$('prooftex').files[0],now=++epoch;$('prooftex').value='';
- if(!file)return;
+ if(!file||!publicEditor()||!confirm('Only use an already public proof. A matched passage can be sent to AI after preview.'))return;
  $('explain').disabled=!aiReady||demo;$('findproof').disabled=false;attached=null;
  if(file.size>3000000)return setProof({reason:'Choose a .tex file smaller than 3 MB.'});
  try{
@@ -410,19 +428,22 @@ $('prooftex').onchange=async()=>{
 for(const k of ['statement','kind','source','locator'])$(k).addEventListener('input',contextUI);
 $('editor').addEventListener('close',()=>{if($('editor').open)return;epoch++;attached=null;$('proofview').replaceChildren()});
 $('explain').onclick=async()=>{
+ if(!publicEditor())return;
  const now=epoch,kind=$('kind').value,statement=$('statement').value.trim(),type=mode(kind);
+ if(privacyFlags(statement).some(f=>['email','personal path','secret or identifier','confidential marking'].includes(f))){$('aiinfo').textContent='Private identifiers detected. Edit your statement first.';return}
  if(!statement||statement.length>7000){$('aiinfo').textContent='Use a statement of 1–7,000 characters.';return}
  if(type==='result'&&paperId()&&attached?.key!==contextKey())await searchProof();
  if(epoch!==now||!$('editor').open)return;
  const proof=type==='result'&&attached?.key===contextKey()?attached.proof:null;
  const related=type==='problem'?[...$('relatedchoices').querySelectorAll('input:checked')].map(n=>cards.find(x=>x.id===n.value)).filter(Boolean).map(({title,statement})=>({title,statement})):[];
  if(related.length>4){$('aiinfo').textContent='Choose up to four library results.';return}
- const summary=proof?' and the matched proof ('+proof.source+', '+proof.body.length+' characters)':related.length?' and these library titles and statements: '+related.map(r=>r.title).join(', '):' only';
- if(!confirm('Send the card type and statement'+summary+' to OpenAI using API credits?'+(type==='result'&&!proof?'\nNo original proof included. Proof sections will be omitted.':'')+'\nNew notes will replace this draft. Your private notes are excluded.'))return;
+ const ids=[editing.id,...(type==='problem'?[...$('relatedchoices').querySelectorAll('input:checked')].map(n=>n.value):[])];
+ if(!publicEditor())return;
  $('explain').disabled=true;$('findproof').disabled=true;$('aiinfo').textContent='Checking the statement and preparing notes…';
  const old=$('analysis').value;
  try{
-  const result=await call('mathshelf',{action:'explain',kind,statement,proof,related});
+  const result=await approvedRequest({action:'explain',kind,statement,proof,related,ids},()=>epoch===now&&publicEditor());
+  if(!result){$('aiinfo').textContent='No AI request sent.';return}
   if(now!==epoch)return;
   if(!result.answer)throw Error(result.error==='limit'?'Daily limit reached.':'Could not generate notes. Check the connection, API key and credits.');
   if(old!==$('analysis').value){$('aiinfo').textContent='Draft changed during generation. Your edits were kept.';return}
@@ -435,13 +456,13 @@ function hasCurrentProof(c){return $('editor').open&&mode(c.kind)==='result'&&at
 async function persist(c,remove=false){
  const id=c.id,stamp=c.updated_at;
  let stored={...c,updated_at:new Date().toISOString()};
- if(!demo){
+ if(!demo&&!localOnly){
   const table=db.from('ms_cards');
   const op=!id?table.insert(stored):(remove?table.delete():table.update(stored)).eq('id',id).eq('updated_at',stamp);
   const {data,error}=await op.select().single();
   if(error)throw Error('Change not saved. Refresh the library and check for other edits.');
   stored=data;
- }else stored.id=id||crypto.randomUUID();
+ }else {stored.id=id||crypto.randomUUID();if(localOnly){stored.privacy='local';dirty=true}}
  if(remove)inbox=inbox.filter(a=>a.card_id!==id);
  cards=cards.filter(x=>x.id!==id);
  if(!remove){
@@ -460,7 +481,15 @@ $('editform').onsubmit=async e=>{
  for(const k of ['kind','title','statement','notes','locator','analysis'])c[k]=$(k).value.trim();
  if(!c.title||!c.statement){$('editmsg').textContent='Enter a title and statement.';return}
  c.tags=[...new Set($('tags').value.split(',').map(s=>s.trim()).filter(Boolean))];
- c.watch=problem(c)&&$('watch').checked;c.compare_ai=c.watch&&$('compareai').checked;c.alert_label=$('mailLabel').value.trim();
+ c.privacy=localOnly?'local':$('privacy').value;
+ if(c.privacy==='public'&&editing.privacy!=='public'&&!confirm('Confirm this material is public and eligible for AI analysis. This does not publish your card.'))return;
+ if(!localOnly&&c.privacy==='public'&&problem(c)&&privacyFlags($('mailLabel').value).length){$('editmsg').textContent='Use a neutral email label.';return}
+ if(!localOnly&&$('compareai').checked&&c.privacy==='public'&&problem(c)&&$('watch').checked){
+  const flags=privacyFlags(c.statement);
+  if(flags.length){$('editmsg').textContent='Automatic comparison blocked. Remove '+flags.join(', ')+' or turn it off.';return}
+  if((!editing.compare_ai||c.statement!==editing.statement)&&!confirm('Allow automatic AI comparison with future public papers? The following statement will be sent without another preview.\n\n'+c.statement))return;
+ }
+ c.watch=!localOnly&&problem(c)&&$('watch').checked;c.compare_ai=c.privacy==="public"&&c.watch&&$('compareai').checked;c.alert_label=c.privacy==='public'?$('mailLabel').value.trim():'';
  c.favorite=$('favorite').checked;c.status=$('progress').value;c.paper=meta(sources[$('source').selectedIndex]);
  c.links=[...$('links').querySelectorAll('input:checked')].map(b=>b.value);
  if(cards.some(x=>x.id!==c.id&&same(c,x))){$('editmsg').textContent='This statement is already saved.';return}
@@ -469,7 +498,7 @@ $('editform').onsubmit=async e=>{
  try{
   await persist(c);$('editor').close();
   if(!focus&&!group(page).some(x=>same(x,c)))go(problem(c)?2:1);
-  notice(demo?'Saved in this sample session.':'Card saved privately.');
+  notice(localOnly?'Saved in this tab. Download an encrypted copy before leaving.':demo?'Saved in this sample session.':'Card saved privately.');
  }catch(e){$('editmsg').textContent=e.message}finally{$('save').disabled=false}
 };
 $('delete').onclick=async()=>{
@@ -486,7 +515,7 @@ function openAlert(){
  go(5,null,[],'',hash.slice(7));return true;
 }
 window.addEventListener('hashchange',async()=>{
- if(!demo&&!$('desk').hidden&&location.hash.startsWith('#alert-')){
+ if(!localOnly&&!demo&&!$('desk').hidden&&location.hash.startsWith('#alert-')){
   try{await load();openAlert()}catch{notice('Refresh to load this alert.')}
  }
 });
@@ -546,11 +575,12 @@ function assist(c){
  search.placeholder='Search all result cards';search.type='search';
  const run=button('Compare with AI',async()=>{
   const picks=[...chosen];
-  if(!picks.length||c.statement.length>7000)return;
+  if(!picks.length||c.statement.length>7000||localOnly||[c,...picks].some(x=>x.privacy!=='public'))return;
   if(!confirm('Send only the problem statement and '+picks.length+' selected result statement(s) via Supabase to OpenAI using API credits?\n\n'+picks.map(x=>x.title).join('\n')+'\n\nPrivate notes, source files and tags are excluded.'))return;
   out.replaceChildren();msg.textContent='Comparing assumptions and conclusions…';
   try{
-   const data=await call('mathshelf',{action:'compare',problem:c.statement,results:picks.map(x=>x.statement)});
+   const data=await approvedRequest({action:'compare',problem:c.statement,results:picks.map(x=>x.statement),ids:[c,...picks].map(x=>x.id)},()=>dlg.open);
+   if(!data){msg.textContent='No AI request sent.';return}
    if(!data.rows)throw Error(data.error==='limit'?'Daily AI limit reached.':'Comparison unavailable. Check sign-in and API credits.');
    msg.textContent='AI comparison · verify against the originals. These suggestions do not change your cards.';
    let copy=c.title+'\n';
@@ -570,7 +600,7 @@ function assist(c){
  },'primary');
  const count=el('span');
  function update(){
-  run.disabled=demo||!chosen.size||c.statement.length>7000;
+  run.disabled=localOnly||c.privacy!=="public"||demo||!chosen.size||c.statement.length>7000;
   count.textContent=chosen.size+' / 4 selected';
  }
  function draw(max=10){
@@ -578,7 +608,7 @@ function assist(c){
   const shown=options.filter(({x})=>matches(x,searchKey(search.value.trim())));
   for(const {x,reasons} of shown.slice(0,max)){
    const label=el('label',x.kind+' · '+x.title,'inline'),box=el('input'),n=el('article','','item');
-   box.type='checkbox';box.checked=chosen.has(x);box.disabled=x.statement.length>7000;
+   box.type='checkbox';box.checked=chosen.has(x);box.disabled=localOnly||c.privacy!=='public'||x.privacy!=='public'||x.statement.length>7000;
    box.onchange=()=>{
     if(box.checked&&chosen.size>=4){box.checked=false;msg.textContent='Select at most four results.';return}
     if(box.checked)chosen.add(x);else chosen.delete(x);
@@ -586,7 +616,7 @@ function assist(c){
    };
    label.prepend(box);
    n.append(label,el('small',reasons.join(' · ')||'Other library result'),formula(x.statement));
-   if(box.disabled)n.append(el('small','Local only · statement exceeds 7,000 characters.'));
+   if(box.disabled)n.append(el('small','Local comparison only · AI requires public cards up to 7,000 characters.'));
    if(x.paper?.title)n.append(el('small',x.paper.title));
    list.append(n);
   }
@@ -594,7 +624,99 @@ function assist(c){
   if(!shown.length)list.append(el('p',options.length?'No matches.':'Save a theorem or lemma first.'));
  }
  search.oninput=()=>draw();
- if(demo)msg.textContent='Sample library · AI calls are disabled.';
+ if(localOnly||c.privacy!=='public')msg.textContent='Private research · local recommendations only.';
+ else if(demo)msg.textContent='Sample library · AI calls are disabled.';
  else if(c.statement.length>7000)msg.textContent='Local only · problem exceeds 7,000 characters.';
  actions.append(run,count);root.append(search,list,actions,msg,out);draw();update();dlg.showModal();dlg.scrollTop=0;
+}
+
+function publicEditor(){
+ return !localOnly&&!demo&&editing?.id&&editing.privacy==='public'&&$('privacy').value==='public'&&editing.statement===$('statement').value.trim()&&editing.kind===$('kind').value;
+}
+function privacyUI(){
+ const pub=!localOnly&&$('privacy').value==='public';
+ $('aidetails').hidden=!publicEditor();
+ $('watchfields').hidden=localOnly||!problem({kind:$('kind').value});
+ for(const id of ['compareai','mailLabel'])$(id).disabled=!pub;
+ if(!pub)$('compareai').checked=false;
+ $('privacyInfo').textContent=localOnly?'Local only. No cloud storage or AI.':pub?(publicEditor()?'AI is available after preview. This card stays in the owner library.':'Save and reopen this public card to use AI.'):'Stored in Supabase. AI blocked. Use the confidential workspace for device-only storage.';
+}
+$('privacy').onchange=contextUI;
+$('kind').onchange=()=>{$('statusfield').hidden=!problem({kind:$('kind').value});privacyUI()};
+async function approvedRequest(payload,valid){
+ if(localOnly||demo||!valid())return;
+ const before=privacyFlags([payload.statement,payload.proof?.body,payload.problem,...(payload.results||[]),...(payload.related||[]).flatMap(x=>[x.title,x.statement])].join('\n'));
+ if(before.some(f=>['email','personal path','secret or identifier','confidential marking'].includes(f)))throw Error('Blocked before preview. Remove '+before.join(', ')+'.');
+ const body={...payload,approved:true,privacy:'public'};
+ const data=await call('mathshelf',{...body,preview:true});
+ if(!valid())return;
+ if(!data.input)throw Error('Only current, saved public statements can be reviewed. Refresh and retry.');
+ const input=JSON.parse(data.input),all=[];
+ JSON.stringify(input,(k,v)=>{if(typeof v==='string')all.push(v);return v});
+ const flags=privacyFlags(all.join('\n'));
+ const dlg=$('outgoing');
+ $('outData').textContent=JSON.stringify(input,null,2);
+ $('flags').textContent=flags.length?'Check for sensitive content — '+flags.join(', ')+'. Cancel and edit to remove it.':'Check for names, unpublished results and identifying details. Detection is incomplete.';
+ $('approve').disabled=flags.some(f=>['email','personal path','secret or identifier','confidential marking'].includes(f));
+ if($('approve').disabled)$('flags').textContent+=' Sending is blocked.';
+ dlg.returnValue='';
+ const ok=await new Promise(resolve=>{
+  const finish=approved=>{
+   dlg.oncancel=null;dlg.querySelector('form').onsubmit=null;
+   dlg.close();resolve(approved);
+  };
+  dlg.oncancel=e=>{e.preventDefault();finish(false)};
+  dlg.querySelector('form').onsubmit=e=>{e.preventDefault();finish(e.submitter===$('approve')&&!$('approve').disabled)};
+  dlg.showModal();dlg.scrollTop=0;
+ });
+ $('outData').textContent='';
+ if(!ok||!valid())return;
+ return call('mathshelf',{...body,confirmedInput:data.input});
+}
+function startLocal(){
+ pages.pop();
+ opt($('privacy'),[['local','Confidential manuscript · local only']]);
+ $('privacy').disabled=true;
+ $('vault').hidden=false;$('desk').prepend($('vault'));
+ $('guest').hidden=true;$('desk').hidden=false;
+ for(const id of ['account','guide','refresh','import','idle'])$(id).hidden=true;
+ $('identity').textContent='Local workspace';$('sync').textContent='Network disabled';
+ const localPaper={title:'Local manuscript',authors:[],url:'urn:local',source:'Local',abstract:''};
+ library=[localPaper];
+ $('readTex').onclick=()=>{openPaper(localPaper);$('localtex').click()};
+ let file=null;
+ function promptKey(f){
+  file=f;$('repeatLabel').hidden=!!f;$('keyError').textContent='';
+  $('purpose').textContent=f?'Open encrypted cards':'Encrypt all saved cards';
+  $('unlock').showModal();
+ }
+ $('unlock').onclose=()=>{$('keyForm').reset();file=null};
+ $('saveFile').onclick=()=>promptKey(null);
+ $('openFile').onclick=()=>$('cipher').click();
+ $('cipher').onchange=()=>{const f=$('cipher').files[0];$('cipher').value='';if(f)promptKey(f)};
+ $('keyForm').onsubmit=async e=>{
+  e.preventDefault();
+  const pass=$('pass').value,source=file;
+  if(!source&&pass!==$('repeatPass').value){$('keyError').textContent='Passphrases differ.';return}
+  $('keySubmit').disabled=true;
+  try{
+   if(source){
+    const rows=await readVault(source,pass);
+    if(!$('unlock').open||file!==source)return;
+    if(cards.length&&!confirm('Replace the cards in this tab? Download your current cards first if needed.'))return;
+    cards=rows;go(4);dirty=false;
+   }else{
+    const blob=await sealVault(cards,pass);
+    if(!$('unlock').open)return;
+    const a=el('a');a.href=URL.createObjectURL(blob);a.download='MathShelf.msvault';a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+    notice('Check that your encrypted download was saved before leaving.');
+    dirty=false;
+   }
+   $('unlock').close();
+  }catch{$('keyError').textContent='Could not open or save. Check your passphrase, file and browser.'}
+  finally{$('keySubmit').disabled=false}
+ };
+ addEventListener('beforeunload',e=>{if(dirty||$('editor').open){e.preventDefault();e.returnValue=''}});
+ go(4);
 }
