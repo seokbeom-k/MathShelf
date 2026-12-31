@@ -679,7 +679,7 @@ function startLocal(){
  $('privacy').disabled=true;
  $('vault').hidden=false;$('desk').prepend($('vault'));
  $('guest').hidden=true;$('desk').hidden=false;
- for(const id of ['account','guide','refresh','import','idle'])$(id).hidden=true;
+ for(const id of ['account','refresh','import','idle'])$(id).hidden=true;
  $('identity').textContent='Local workspace';$('sync').textContent='Network disabled';
  const localPaper={title:'Local manuscript',authors:[],url:'urn:local',source:'Local',abstract:''};
  library=[localPaper];
