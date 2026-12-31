@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self' https://kjjjkhsdjfvbfdfikqzj.supabase.co; img-src data:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>MathShelf · Research library</title>
 <link rel="stylesheet" href="katex/katex.min.css"><link rel="stylesheet" href="style.css?v=2">
-<script defer src="supabase.js"></script><script defer src="katex/katex.min.js"></script><script defer src="preferences.js"></script><script type="module" src="app.js?v=2"></script>
+<script defer src="supabase.js"></script><script defer src="katex/katex.min.js"></script><script defer src="preferences.js"></script><script type="module" src="app.js?v=3"></script>
 </head>
 <body>
 <header><div class="row between wrap"><a class="brand" href="./"><svg viewBox="0 0 40 40" width="40" height="40" fill="none" stroke="currentColor" stroke-width="2.7"><path d="M4 34h32M7 30V8h5v22m5 0V5h5v25m8 0-5-19 5-1 5 19M7 13h5m5 11h5"/></svg>MathShelf</a><div class="row"><a class="gd" href="https://seokbeom-k.github.io/GraphDigest-Pages/" target="_blank" rel="noopener">GraphDigest ↗</a><button id="guide">Guide</button><button class="outline" id="account" hidden>Sign out</button></div></div></header>
@@ -52,7 +52,7 @@
 <label>Tags · comma separated<input id="tags" placeholder="Tournaments, connectivity"></label>
 <label>Private notes<textarea id="notes" maxlength="40000" rows="4" placeholder="Ideas, proof attempts or next steps" spellcheck="false"></textarea></label>
 <details><summary>Linked cards <span id="linked"></span></summary><div id="links"></div></details>
-<details id="aidetails"><summary>AI notes · optional</summary><p id="aiabout"></p>
+<details id="aidetails"><summary>AI notes · optional</summary><p>GPT-5.4 checks assumptions, conventions and possible counterexamples before explaining the statement. Mathematical context is a starting point for verification.</p><p id="aiabout"></p>
 <div id="proofbox"><small>arXiv matching checks the statement through MathShelf. Local .tex files are parsed in this browser. Only the matched proof is eligible for AI analysis.</small>
 <div class="row"><button id="findproof" type="button" class="outline">Find original proof</button><label class="texpick">Original .tex file<input id="prooftex" type="file" accept=".tex,.ltx"></label></div>
 <p id="proofstatus" role="status"></p><div id="proofview"></div></div>

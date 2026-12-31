@@ -266,7 +266,12 @@ function cardContent(n,c){
    if(!body.length||name.length>50){box.append(formula(block));continue}
    box.append(el('strong',name));
    if(name==='Proof source'&&body[0].startsWith('https://arxiv.org/html/'))box.append(el('br'),external('View original proof',body[0]));
-   else box.append(formula(body.join('\n')));
+   else if(name==='Further reading'){
+    for(const line of body){
+     const m=line.match(/^(.+) — (https:\/\/arxiv\.org\/abs\/\d{4}\.\d{4,5})$/);
+     box.append(el('br'),m?external(m[1],m[2]):el('span',line));
+    }
+   }else box.append(formula(body.join('\n')));
   }
   n.append(details('AI notes · verify with the original',box));
  }
@@ -313,7 +318,7 @@ function edit(c){
  $('linked').textContent='· '+(c.links?.length||0);
  for(const d of $('editform').querySelectorAll('details'))d.open=false;
  $('explain').disabled=!aiReady||demo;
- $('aiinfo').textContent=aiReady&&!demo?'Up to 20 attempts per UTC day. Private notes are excluded.':demo?'Unavailable in sample mode.':'Add MATHSHELF_OPENAI_KEY to Supabase Edge Function secrets and reload to enable.';
+ $('aiinfo').textContent=aiReady&&!demo?'Up to GPT-5.4 · medium reasoning · 20 attempts per UTC day. Private notes are excluded.':demo?'Unavailable in sample mode.':'Add MATHSHELF_OPENAI_KEY to Supabase Edge Function secrets and reload to enable.';
  contextUI();relatedChoices(c);
  if(localProofs.has(c))setProof({proof:localProofs.get(c)});
  $('editor').showModal();
@@ -401,7 +406,7 @@ $('explain').onclick=async()=>{
  if(related.length>4){$('aiinfo').textContent='Choose up to four library results.';return}
  const summary=proof?' and the matched proof ('+proof.source+', '+proof.body.length+' characters)':related.length?' and these library titles and statements: '+related.map(r=>r.title).join(', '):' only';
  if(!confirm('Send the card type and statement'+summary+' to OpenAI using API credits?'+(type==='result'&&!proof?'\nNo original proof included. Proof sections will be omitted.':'')+'\nNew notes will replace this draft. Your private notes are excluded.'))return;
- $('explain').disabled=true;$('findproof').disabled=true;$('aiinfo').textContent='Generating notes…';
+ $('explain').disabled=true;$('findproof').disabled=true;$('aiinfo').textContent='Checking the statement and preparing notes…';
  const old=$('analysis').value;
  try{
   const result=await call('mathshelf',{action:'explain',kind,statement,proof,related});
@@ -409,7 +414,7 @@ $('explain').onclick=async()=>{
   if(!result.answer)throw Error(result.error==='limit'?'Daily limit reached.':'Could not generate notes. Check the connection, API key and credits.');
   if(old!==$('analysis').value){$('aiinfo').textContent='Draft changed during generation. Your edits were kept.';return}
   $('analysis').value=result.answer;
-  $('aiinfo').textContent='Review the notes before saving. '+(proof?'Compare [P…] citations with the proof passages.':'');
+  $('aiinfo').textContent='Review the sanity check and verify the mathematical context before saving. '+(proof?'Compare [P…] citations with the proof passages.':'');
  }catch(e){if(epoch===now)$('aiinfo').textContent=e.message}
  finally{if(epoch===now){$('explain').disabled=false;$('findproof').disabled=false}}
 };
