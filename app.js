@@ -172,9 +172,28 @@ let statusFilter='All';
 const statusButtons=['All','Open','Resolved'].map(name=>{
  const b=el('button',name);b.type='button';
  b.onclick=()=>{statusFilter=name;display=40;render()};
- b.append(el('span'));$('problemFilters').append(b);
+ b.append(el('span'));
  return {name,b};
 });
+// Older cached pages may lack the host. Keep the controls independent of its lifetime.
+function showProblemFilters(show){
+ let host=$('problemFilters');
+ if(!show){
+  if(host)host.hidden=true;
+  return;
+ }
+ if(!host){
+  host=el('div');
+  host.id='problemFilters';
+  host.setAttribute('role','group');
+  host.setAttribute('aria-label','Problem status');
+  $('focus').before(host);
+ }
+ if(statusButtons.some(({b})=>b.parentNode!==host)){
+  host.replaceChildren(...statusButtons.map(({b})=>b));
+ }
+ host.hidden=false;
+}
 function go(i,p=null,items=[],card='',id=''){
  statusFilter='All';
  scope=card;target=id;
@@ -202,7 +221,7 @@ function render(){
  }));
  $('heading').textContent=focus?'Paper details':pages[page];
  $('focus').replaceChildren();
- $('problemFilters').hidden=page!==2||!!focus;
+ showProblemFilters(grouped);
  if(page===5)return showAlerts();
  if(focus)paperContent($('focus'),focus,true);
  const q=searchKey($('q').value.trim()),f=$('filter').value;

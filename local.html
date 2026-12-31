@@ -3,7 +3,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="googlebot" content="noindex,nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'sha256-CAdRlr8u9MTB5K+A9mjQTIb2aOFiRdQQAbcuPnnew6M='; style-src 'unsafe-inline'; font-src data:; img-src data:; object-src 'none'; base-uri 'none'; form-action 'none'" >
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'sha256-2DGDuXtbX4AsKrMXqzdpxY+HtbnG3jBa5d4NSRLdmAI='; style-src 'unsafe-inline'; font-src data:; img-src data:; object-src 'none'; base-uri 'none'; form-action 'none'" >
 <title>MathShelf · Research library</title>
 <style id="bookStyle">
 dialog.handbook{box-sizing:border-box;border:0;border-radius:18px;padding:0;width:min(790px,96vw);max-height:90vh;max-height:90dvh;overflow:auto;margin:auto;background:white;color:#1b3037;box-shadow:0 20px 80px #0d25342b}
@@ -619,9 +619,28 @@ let statusFilter='All';
 const statusButtons=['All','Open','Resolved'].map(name=>{
  const b=el('button',name);b.type='button';
  b.onclick=()=>{statusFilter=name;display=40;render()};
- b.append(el('span'));$('problemFilters').append(b);
+ b.append(el('span'));
  return {name,b};
 });
+// Older cached pages may lack the host. Keep the controls independent of its lifetime.
+function showProblemFilters(show){
+ let host=$('problemFilters');
+ if(!show){
+  if(host)host.hidden=true;
+  return;
+ }
+ if(!host){
+  host=el('div');
+  host.id='problemFilters';
+  host.setAttribute('role','group');
+  host.setAttribute('aria-label','Problem status');
+  $('focus').before(host);
+ }
+ if(statusButtons.some(({b})=>b.parentNode!==host)){
+  host.replaceChildren(...statusButtons.map(({b})=>b));
+ }
+ host.hidden=false;
+}
 function go(i,p=null,items=[],card='',id=''){
  statusFilter='All';
  scope=card;target=id;
@@ -649,7 +668,7 @@ function render(){
  }));
  $('heading').textContent=focus?'Paper details':pages[page];
  $('focus').replaceChildren();
- $('problemFilters').hidden=page!==2||!!focus;
+ showProblemFilters(grouped);
  if(page===5)return showAlerts();
  if(focus)paperContent($('focus'),focus,true);
  const q=searchKey($('q').value.trim()),f=$('filter').value;
