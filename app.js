@@ -159,7 +159,16 @@ $('demo').onclick=()=>{
  showDesk();go(4);
 };
 function group(i){return [library,cards.filter(c=>!problem(c)),cards.filter(problem),cards.filter(c=>c.favorite),cards,inbox][i]}
+const problemStatus=c=>c.status==='Solved'?'Resolved':'Open';
+let statusFilter='All';
+const statusButtons=['All','Open','Resolved'].map(name=>{
+ const b=el('button',name);b.type='button';
+ b.onclick=()=>{statusFilter=name;display=40;render()};
+ b.append(el('span'));$('problemFilters').append(b);
+ return {name,b};
+});
 function go(i,p=null,items=[],card='',id=''){
+ statusFilter='All';
  scope=card;target=id;
  page=i;focus=p;candidates=items;display=40;$('q').value='';
  const values=page===5?['All alerts','New','Read','Dismissed']:focus?['All statements',...new Set(candidates.map(c=>c.kind))]:page===0?['All papers','References','Saved','Liked','Disliked']:page===2?['All progress',...states]:['All types',...new Set(group(page).map(c=>c.kind))];
@@ -182,10 +191,11 @@ function render(){
  }));
  $('heading').textContent=focus?'Paper details':pages[page];
  $('focus').replaceChildren();
+ $('problemFilters').hidden=page!==2||!!focus;
  if(page===5)return showAlerts();
  if(focus)paperContent($('focus'),focus,true);
  const q=searchKey($('q').value.trim()),f=$('filter').value;
- const items=(focus?candidates:group(page)).filter(x=>{
+ let items=(focus?candidates:group(page)).filter(x=>{
   if(q&&!matches(x,q))return false;
   if(!$('filter').selectedIndex)return true;
   if(f==='With proof link')return !!x.paper?.proofURL;
@@ -194,9 +204,18 @@ function render(){
   if(f==='Resolution reported')return x.tags?.includes('resolution-reported');
   return focus?x.kind===f:page===0?({References:x.reference,Saved:x.saved,Liked:x.vote===1,Disliked:x.vote===-1})[f]:page===2?x.status===f:x.kind===f
  });
+ if(page===2&&!focus){
+  const resolved=items.filter(x=>problemStatus(x)==='Resolved').length;
+  const counts={All:items.length,Open:items.length-resolved,Resolved:resolved};
+  for(const {name,b} of statusButtons){
+   b.setAttribute('aria-pressed',String(statusFilter===name));
+   b.lastChild.textContent=counts[name];
+  }
+  if(statusFilter!=='All')items=items.filter(x=>problemStatus(x)===statusFilter);
+ }
  $('count').textContent=items.length+' '+(focus?'statement':page===0?'paper':'card')+(items.length===1?'':'s')+(focus?' · review against the source':'');
  const list=$('list');list.replaceChildren();
- if(!items.length)list.append(el('p',q||$('filter').selectedIndex?'No matches. Try another search.':focus?'Extract statements, choose a .tex file or add a card manually.':page===0?'Add an arXiv paper or DOI to get started.':'Open a paper to extract statements, or create a new card.','item empty'));
+ if(!items.length)list.append(el('p',q||$('filter').selectedIndex||statusFilter!=='All'?'No matches. Try another filter or search.':focus?'Extract statements, choose a .tex file or add a card manually.':page===0?'Add an arXiv paper or DOI to get started.':'Open a paper to extract statements, or create a new card.','item empty'));
  for(const x of items.slice(0,display)){
   const n=el('article','','item');list.append(n);
   if(!focus&&!page)paperContent(n,x,false);else cardContent(n,x);
@@ -286,7 +305,7 @@ const keywordCache=new WeakMap();
 function suggest(c){
  const words=x=>{
   if(keywordCache.has(x))return keywordCache.get(x);
-  const terms=new Set((searchKey([visibleTitle(x),x.statement,...subjectTags(x)].join(' ')).match(/[a-z]{4,}/g)||[]).filter(w=>!['theorem','then','exists','such','there','with','every','from','that','which','have','this','lemma','question','conjecture','problem','claim','begin','mathcal','mathrm','left','right'].includes(w)).map(w=>w.replace(/s$/,'')));
+  const terms=new Set((searchKey([visibleTitle(x),x.statement,...subjectTags(x)].join(' ').replace(/\\[a-zA-Z]+/g,' ')).match(/[a-z]{4,}/g)||[]).filter(w=>!['theorem','then','exists','such','there','with','every','from','that','which','have','this','lemma','question','conjecture','problem','claim','begin','mathcal','mathrm','left','right'].includes(w)).map(w=>w.replace(/s$/,'')));
   keywordCache.set(x,terms);return terms;
  };
  const a=words(c),related=linkedTo(c);
@@ -340,13 +359,20 @@ function statementText(c){
  const s=c.statement||'';
  return problem(c)&&sourceLabel(c)?s.replace(/^(?:Open )?(?:Conjecture|Problem|Question)\s*[.:]\s*/i,''):s;
 }
-function shortName(c){
- const s=visibleTitle(c)||statementText(c).replace(/\s+/g,' ');
- return s.length>96?s.slice(0,95)+'…':s;
+function mathCaption(c){
+ const caption=el('span','','prose math-caption');
+ caption.append(...formula(visibleTitle(c)||statementText(c)).childNodes);
+ return caption;
+}
+function cardLink(c,words=[]){
+ const b=button('',()=>edit(c),'card-link');
+ b.append(mathCaption(c));
+ if(words.length)b.append(el('small',words.join(' · ')));
+ return b;
 }
 function cardContent(n,c){
  const header=row('between'),labels=row(),p=c.paper||{};
- if(problem(c))labels.append(chip(c.status==='Solved'?'Resolved':'Question',true));
+ if(problem(c))labels.append(chip(problemStatus(c),problemStatus(c)==='Open'));
  else if(c.kind==='Definition')labels.append(chip('Definition'));
  labels.append(chip(localOnly?'Confidential':c.privacy==='public'?'Public research':'Private research'));
  if(problem(c)&&c.status&&!['Solved','Interested'].includes(c.status))labels.append(chip(c.status));
@@ -391,15 +417,18 @@ function cardContent(n,c){
  }
  const links=linkedTo(c);
  if(links.length){
-  const line=row();line.append(el('small','Linked'));
-  for(const l of links)line.append(button(shortName(l),()=>edit(l),'outline'));
+  const line=el('div','','card-links');line.append(el('small','Linked'));
+  for(const l of links)line.append(cardLink(l));
   n.append(line);
  }
  if(c.id&&cards.length>1){
   const related=suggest(c);
   if(related.length){
-   const box=el('div');for(const [l,words] of related)box.append(button(shortName(l)+' · '+words.join(', '),()=>edit(l)));
-   n.append(details('Related by keyword',box));
+   const box=el('div','','card-links'),panel=details('Related by keyword',box);
+   panel.ontoggle=()=>{
+    if(panel.open&&!box.childElementCount)for(const [l,words] of related)box.append(cardLink(l,words));
+   };
+   n.append(panel);
   }
  }
  const actions=row('actions');
@@ -437,9 +466,15 @@ function edit(c){
  const others=cards.filter(x=>x.id!==c.id);
  if(!others.length)$('links').append(el('small','Save another card first.'));
  for(const x of others){
-  const lab=el('label',shortName(x),'inline'),box=el('input');
+  const lab=el('label','','inline'),box=el('input');
   box.type='checkbox';box.value=x.id;box.checked=!!c.links?.includes(x.id);lab.prepend(box);$('links').append(lab);
  }
+ $('links').closest('details').ontoggle=e=>{
+  if(!e.target.open)return;
+  const labels=$('links').querySelectorAll('label');
+  if(labels[0]?.querySelector('.math-caption'))return;
+  labels.forEach((label,i)=>label.append(mathCaption(others[i])));
+ };
  $('linked').textContent='· '+(c.links?.length||0);
  for(const d of $('editform').querySelectorAll('details'))d.open=false;
  $('explain').disabled=!aiReady||demo;
@@ -478,7 +513,7 @@ function relatedChoices(c){
  const picks=[...new Set([...linkedTo(c),...suggest(c).map(([x])=>x),...options])].filter(x=>options.includes(x));
  if(!picks.length)box.append(el('small','No eligible result cards yet.'));
  for(const x of picks){
-  const label=el('label',shortName(x),'inline'),input=el('input');input.type='checkbox';input.value=x.id;label.prepend(input);
+  const label=el('label','','inline'),input=el('input');label.append(mathCaption(x));input.type='checkbox';input.value=x.id;label.prepend(input);
   const wrap=el('div');wrap.append(label,details('Review statement',formula(x.statement)));box.append(wrap);
  }
 }
@@ -638,7 +673,7 @@ function showAlerts(){
   header.append(chip(a.category,true),chip(a.review),el('small',new Date(a.created_at).toLocaleDateString('en-GB')));
   const title=el('h3');title.append(formula(a.title));
   n.append(header,title);
-  if(c)n.append(button(shortName(c),()=>edit(c),'outline'),details('Current problem statement',formula(c.statement)));
+  if(c)n.append(cardLink(c),details('Current problem statement',formula(c.statement)));
   n.append(el('p',a.reason,'sub'),formula('“'+a.evidence+'”'));
   if(a.comparison)n.append(el('strong','AI comparison at matching time · verify'),formula(a.comparison));
   if(a.abstract)n.append(details('Full abstract',formula(a.abstract)));
